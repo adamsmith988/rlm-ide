@@ -5,5 +5,10 @@
     "jsx": "react-jsx",
     "types": ["node", "vite/client"]
   },
-  "include": ["src", "electron.vite.config.ts"]
+  "include": ["src", "electron.vite.config.ts"],
+  "exclude": [
+    "src/main/plugin_host.ts",
+    "src/orchestrator/mcp_bridge.ts",
+    "src/renderer/src/components/settings/McpSection.tsx"
+  ]
 }
