@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ws: wss: http: https:; worker-src 'self' blob:"
+    />
+    <title>RLM IDE (web preview)</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="./src/web-mock.ts"></script>
+    <script type="module" src="./src/main.tsx"></script>
+  </body>
+</html>
