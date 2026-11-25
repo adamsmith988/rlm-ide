@@ -21,6 +21,17 @@ export interface ToolHostServices {
   checkPage?: (args: { path: string; waitMs: number; clicks: string[] }) => Promise<Record<string, unknown>>;
   /** Drives the IDE's visible built-in browser (desktop host only). */
   browser?: (op: string, args: Record<string, unknown>) => Promise<unknown>;
+  /** Local MCP servers configured in Settings. */
+  mcp?: {
+    list: () => Promise<unknown>;
+    call: (server: string, name: string, args: Record<string, unknown>) => Promise<unknown>;
+  };
+  /** User and project skills (Settings plus `.rlm/skills`). */
+  skills?: {
+    list: () => unknown;
+    read: (name: string) => unknown;
+    readFile: (name: string, path: string) => Promise<string>;
+  };
 }
 
 const s = (description: string, extra: Record<string, unknown> = {}) => ({ type: "string" as const, description, ...extra });
@@ -521,6 +532,81 @@ export function createBuiltinTools(svc: ToolHostServices): ToolImpl[] {
     ),
     ...(svc.checkPage ? [webCheck(svc.checkPage)] : []),
     ...(svc.browser ? browserTools(svc.browser) : []),
+    ...(svc.mcp ? mcpTools(svc.mcp) : []),
+    ...(svc.skills ? skillTools(svc.skills) : []),
+  ];
+}
+
+function skillTools(skills: NonNullable<ToolHostServices["skills"]>): ToolImpl[] {
+  return [
+    tool(
+      {
+        id: "skills.list",
+        group: "skills",
+        description: "List enabled skills (Settings and .rlm/skills) with names, descriptions, and extra files.",
+        parameters: { type: "object", properties: {} },
+        returns: "list[dict(name, description, source, files)]",
+        sideEffects: false,
+      },
+      async () => skills.list(),
+    ),
+    tool(
+      {
+        id: "skills.read",
+        group: "skills",
+        description: "Load the full instructions for one skill. Call this when the request matches a skill, then follow every step.",
+        parameters: { type: "object", properties: { name: s("Skill name without the leading slash") }, required: ["name"] },
+        returns: "dict(name, description, source, body, files)",
+        sideEffects: false,
+      },
+      async (a) => skills.read(String(a.name).replace(/^\//, "")),
+    ),
+    tool(
+      {
+        id: "skills.read_file",
+        group: "skills",
+        description: "Read an extra file from a project skill folder (format.md, scripts, examples).",
+        parameters: { type: "object", properties: { name: s("Skill name"), path: s("Path relative to the skill folder") }, required: ["name", "path"] },
+        returns: "str",
+        sideEffects: false,
+      },
+      (a) => skills.readFile(String(a.name).replace(/^\//, ""), String(a.path)),
+    ),
+  ];
+}
+
+function mcpTools(mcp: NonNullable<ToolHostServices["mcp"]>): ToolImpl[] {
+  return [
+    tool(
+      {
+        id: "mcp.list",
+        group: "mcp",
+        description: "List the MCP servers configured in Settings and the tools each one exposes.",
+        parameters: { type: "object", properties: {} },
+        returns: "list[dict(name, error, tools)]",
+        sideEffects: false,
+      },
+      () => mcp.list(),
+    ),
+    tool(
+      {
+        id: "mcp.call",
+        group: "mcp",
+        description: "Call a tool on a configured MCP server. Use mcp.list() for server and tool names. arguments is a dict of that tool's parameters.",
+        parameters: {
+          type: "object",
+          properties: {
+            server: s("Server name from Settings"),
+            name: s("Tool name"),
+            arguments: { type: "object", description: "Arguments for the tool" },
+          },
+          required: ["server", "name"],
+        },
+        returns: "text",
+        sideEffects: true,
+      },
+      (a) => mcp.call(String(a.server), String(a.name), (a.arguments as Record<string, unknown>) ?? {}),
+    ),
   ];
 }
 
