@@ -1,6 +1,8 @@
 appId: dev.rlmide.app
 productName: RLM IDE
 copyright: Copyright © RLM IDE
+# Prebuilt native binaries (node-pty N-API, onnxruntime/sharp/sqlite-vec). Rebuild would need Spectre libs.
+npmRebuild: false
 directories:
   output: release/${version}
   buildResources: build
