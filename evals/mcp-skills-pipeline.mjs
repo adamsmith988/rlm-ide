@@ -13,7 +13,7 @@ import { spawn, execSync } from "node:child_process";
 import { REPO } from "./lib/app.mjs";
 import { Cdp, sleep } from "./lib/cdp.mjs";
 
-const WS = process.env.RLM_DOGFOOD_WS || "D:\\RLM\\dogfood-webapp";
+const WS = process.env.RLM_DOGFOOD_WS || path.resolve(REPO, "..", "dogfood-webapp");
 const DESKTOP = path.join(REPO, "apps/desktop");
 const ELECTRON = path.join(DESKTOP, "node_modules/electron/dist/electron.exe");
 const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
@@ -166,20 +166,21 @@ const stub = createServer((req, res) => {
 await new Promise((r) => stub.listen(0, "127.0.0.1", r));
 const stubPort = stub.address().port;
 
-try {
-  execSync('taskkill /IM "RLM IDE.exe" /F', { stdio: "ignore" });
-  execSync('taskkill /IM "electron.exe" /F', { stdio: "ignore" });
-  await sleep(2000);
-} catch {
-  /* none */
-}
+// Isolated profile below. Do not kill every electron.exe: that is also the editor.
 
 const userData = path.join(dir, "userdata");
 mkdirSync(userData, { recursive: true });
 
 // Settings for this profile only — MCP entries are normal settings rows (not compiled into the app).
-const memJs = "C:\\Users\\Alex\\AppData\\Roaming\\npm\\node_modules\\@modelcontextprotocol\\server-memory\\dist\\index.js";
-const fsJs = "C:\\Users\\Alex\\AppData\\Roaming\\npm\\node_modules\\@modelcontextprotocol\\server-filesystem\\dist\\index.js";
+function mcpEntry(pkg, envName) {
+  if (process.env[envName]) return process.env[envName];
+  const root = execSync("npm root -g", { encoding: "utf8", windowsHide: true }).trim();
+  const entry = path.join(root, pkg, "dist", "index.js");
+  if (!existsSync(entry)) throw new Error(`missing ${pkg}. Install it globally or set ${envName}.`);
+  return entry;
+}
+const memJs = mcpEntry("@modelcontextprotocol/server-memory", "RLM_MCP_MEMORY");
+const fsJs = mcpEntry("@modelcontextprotocol/server-filesystem", "RLM_MCP_FILESYSTEM");
 const settingsPatch = {
   providers: [
     { id: "builtin", kind: "local_onnx", label: "Built-in (local)", baseUrl: "", hasKey: false },
@@ -380,8 +381,8 @@ try {
   }
   stub.close();
   // Reopen the real installed/AppData profile on the dogfood workspace for manual inspection.
-  const installed = "D:\\RLM\\RLM IDE\\RLM IDE.exe";
-  if (existsSync(installed)) {
+  const installed = process.env.RLM_EXE || path.resolve(REPO, "..", "RLM IDE", "RLM IDE.exe");
+  if (process.env.RLM_REOPEN === "1" && existsSync(installed)) {
     spawn(installed, [], {
       cwd: path.dirname(installed),
       detached: true,

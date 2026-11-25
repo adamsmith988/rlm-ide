@@ -1,6 +1,8 @@
 /**
- * Live GLM end-to-end pipeline on dogfood-pipeline-2.
- *   node evals/pipeline-e2e-live.mjs
+ * Live GLM end-to-end pipeline on the sibling dogfood-pipeline-2 folder.
+ * Uses the real RLM IDE profile so the saved provider key can decrypt, so it refuses to
+ * run unless RLM_ALLOW_REAL_PROFILE=1. It never kills every electron.exe on the machine.
+ *   RLM_ALLOW_REAL_PROFILE=1 node evals/pipeline-e2e-live.mjs
  */
 import { spawn, execSync } from "node:child_process";
 import { mkdirSync, writeFileSync, existsSync, readFileSync, readdirSync, createWriteStream, statSync } from "node:fs";
@@ -8,10 +10,15 @@ import path from "node:path";
 import { REPO } from "./lib/app.mjs";
 import { Cdp, sleep } from "./lib/cdp.mjs";
 
-const WS = process.env.RLM_DOGFOOD_WS || "D:\\RLM\\dogfood-pipeline-2";
+const WS = process.env.RLM_DOGFOOD_WS || path.resolve(REPO, "..", "dogfood-pipeline-2");
 const DESKTOP = path.join(REPO, "apps/desktop");
 const ELECTRON = path.join(DESKTOP, "node_modules/electron/dist/electron.exe");
-const INSTALLED = process.env.RLM_EXE || "D:\\RLM\\RLM IDE\\RLM IDE.exe";
+const INSTALLED = process.env.RLM_EXE || path.resolve(REPO, "..", "RLM IDE", "RLM IDE.exe");
+const userData = process.env.RLM_USER_DATA || path.join(process.env.APPDATA || "", "RLM IDE");
+if (process.env.RLM_ALLOW_REAL_PROFILE !== "1") {
+  console.error("Refusing to start. This script uses the real RLM IDE profile, where provider keys are stored, and closes a running RLM IDE. Set RLM_ALLOW_REAL_PROFILE=1 to allow that.");
+  process.exit(2);
+}
 /** Prefer rebuilt electron (MCP status + Windows spawn fixes). Set RLM_USE_INSTALLED=1 for Setup.exe. */
 const useInstalled = process.env.RLM_USE_INSTALLED === "1";
 const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
@@ -32,7 +39,6 @@ const check = (name, ok, detail = "") => {
 
 try {
   execSync('taskkill /IM "RLM IDE.exe" /F', { stdio: "ignore" });
-  execSync('taskkill /IM "electron.exe" /F', { stdio: "ignore" });
   await sleep(2000);
 } catch {
   /* none */
@@ -73,7 +79,7 @@ const proc = spawn(launchCmd, launchArgs, {
   env: {
     ...process.env,
     // Real AppData so GLM API key decrypts; MCP/skills already patched there.
-    RLM_USER_DATA: process.env.RLM_USER_DATA || path.join(process.env.APPDATA || "", "RLM IDE"),
+    RLM_USER_DATA: userData,
     RLM_OPEN_WORKSPACE: WS,
     RLM_SETTINGS_JSON: JSON.stringify(settingsPatch),
   },
@@ -219,7 +225,7 @@ try {
 
     // task board snapshot
     try {
-      const boardPath = path.join(process.env.APPDATA || "", "RLM IDE", "task-boards", `${chatId}.json`);
+      const boardPath = path.join(userData, "task-boards", `${chatId}.json`);
       if (existsSync(boardPath)) {
         const b = JSON.parse(readFileSync(boardPath, "utf8"));
         const sig = (b.steps || []).map((s) => s.status).join(",");

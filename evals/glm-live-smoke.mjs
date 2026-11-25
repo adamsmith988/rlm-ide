@@ -1,7 +1,8 @@
 /**
- * Live smoke against the installed RLM IDE using the user's AppData profile
+ * Live smoke against the installed RLM IDE using the real profile
  * (GLM already bound as agent via ide-caa1 / z.ai).
- *   node evals/glm-live-smoke.mjs
+ * Refuses to run unless RLM_ALLOW_REAL_PROFILE=1, because that profile holds provider keys.
+ *   RLM_ALLOW_REAL_PROFILE=1 node evals/glm-live-smoke.mjs
  */
 import { mkdirSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import path from "node:path";
@@ -9,7 +10,13 @@ import { spawn } from "node:child_process";
 import { IdeApp, REPO } from "./lib/app.mjs";
 import { Cdp, sleep } from "./lib/cdp.mjs";
 
-const EXE = process.env.RLM_EXE || "D:\\RLM\\RLM IDE\\RLM IDE.exe";
+const EXE = process.env.RLM_EXE || path.resolve(REPO, "..", "RLM IDE", "RLM IDE.exe");
+
+if (process.env.RLM_ALLOW_REAL_PROFILE !== "1") {
+  console.error("Refusing to start. This script uses the real RLM IDE profile, where provider keys are stored, and closes a running RLM IDE. Set RLM_ALLOW_REAL_PROFILE=1 to allow that.");
+  process.exit(2);
+}
+
 const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
 const dir = path.join(REPO, "evals/results", `glm-live-${stamp}`);
 const ws = path.join(dir, "ws");
@@ -74,7 +81,8 @@ try {
 
   const s = await cdp.invoke("settings:get", {});
   check("agent role is glm-5.3-flash", s.roles?.agent === "ide-caa1:glm-5.3-flash", s.roles?.agent);
-  check("z.ai provider present", !!s.providers?.some((p) => p.id === "ide-caa1" && /z\.ai/.test(p.baseUrl || "")), JSON.stringify(s.providers?.find((p) => p.id === "ide-caa1")));
+  const glmProvider = s.providers?.find((p) => p.id === "ide-caa1");
+  check("z.ai provider present", !!glmProvider && /z\.ai/.test(glmProvider.baseUrl || ""), glmProvider ? `${glmProvider.id} ${glmProvider.baseUrl || ""}` : "missing");
   check("glm models registered", !!s.models?.some((m) => m.id === "ide-caa1:glm-5.3-flash"), (s.models || []).filter((m) => m.providerId === "ide-caa1").map((m) => m.id).join(","));
 
   // Detect models / quick connectivity via models:test if available
