@@ -11,6 +11,8 @@ export const IpcSchemas = {
   /** Returns the folder passed via RLM_OPEN_WORKSPACE once, then null. */
   "app:takeAutoOpen": z.object({}),
   "dialog:openFolder": z.object({}),
+  /** Starts another copy of the IDE (another window), optionally on a folder. */
+  "app:newWindow": z.object({ root: z.string().min(1).optional() }),
   "workspace:open": z.object({ root: z.string().min(1) }),
   "fs:readDir": z.object({ path: z.string() }),
   "fs:readFile": z.object({ path: z.string() }),
@@ -54,6 +56,12 @@ export const IpcSchemas = {
   "chat:activeTurn": z.object({ chatId: z.string() }),
   "chat:approve": z.object({ approvalId: z.string(), approved: z.boolean(), remember: z.enum(["once", "session", "workspace"]).default("once") }),
   "chat:feedback": z.object({ messageId: z.string(), value: z.enum(["up", "down", "none"]) }),
+  /** Markdown transcript plus a JSON backup of one chat in the open project. */
+  "chat:export": z.object({ chatId: z.string().min(1) }),
+  "dialog:openFiles": z.object({
+    title: z.string().max(120).default("Attach files"),
+    images: z.boolean().default(false),
+  }),
   "chat:checkpoint": z.object({ chatId: z.string() }),
   "task:board": z.object({ chatId: z.string() }),
   "task:cancelWakeup": z.object({ chatId: z.string() }),
@@ -62,12 +70,15 @@ export const IpcSchemas = {
   "pinned:delete": z.object({ id: z.string() }),
   "memory:list": z.object({ query: z.string().default("") }),
   "memory:update": z.object({ id: z.string(), text: z.string().min(1) }),
-  "memory:add": z.object({ text: z.string().min(1), category: z.string().default("preference") }),
+  "memory:add": z.object({ text: z.string().min(1), category: z.string().default("preference"), about: z.enum(["user", "project"]).default("user") }),
   "memory:delete": z.object({ id: z.string() }),
   "memory:forgetAll": z.object({}),
   "memory:export": z.object({}),
   "memory:import": z.object({ json: z.string() }),
   "memory:stats": z.object({}),
+  "skills:list": z.object({}),
+  "mcp:status": z.object({}),
+  "mcp:refresh": z.object({}),
   "edits:list": z.object({}),
   "edits:resolve": z.object({ editId: z.string(), accept: z.boolean() }),
   "models:status": z.object({}),
@@ -82,6 +93,8 @@ export const IpcSchemas = {
   "browser:state": z.object({}),
   "browser:screenshot": z.object({}),
   "browser:pick": z.object({}),
+  "browser:tab": z.object({ action: z.enum(["new", "close", "select"]), id: z.string().max(40).optional(), url: z.string().max(4000).optional() }),
+  "browser:console": z.object({}),
   "git:branches": z.object({}),
   "git:checkout": z.object({ branch: z.string().min(1).max(200).regex(/^[\w./-]+$/), create: z.boolean().default(false) }),
   "hub:state": z.object({}),
@@ -94,9 +107,10 @@ export const IpcSchemas = {
   "hub:deploy": HubDeployRequest,
   "hub:deployment": z.object({ id: z.string().min(1), action: z.enum(["start", "stop", "remove", "test"]) }),
   "hub:tools": z.object({
-    action: z.enum(["probe", "setupPython", "installPackages", "installLlamaCpp"]),
+    action: z.enum(["probe", "setupPython", "installPackages", "installLlamaCpp", "downloadLlamaCpp"]),
     packages: z.array(z.string().regex(/^[A-Za-z0-9_.\-\[\],<>=!~ ]+$/).max(200)).max(50).default([]),
-    backend: z.enum(["cpu", "cuda"]).default("cpu"),
+    /** Source builds: cpu or cuda. Downloads: auto (best for this computer), gpu, or cpu. */
+    backend: z.enum(["cpu", "cuda", "gpu", "auto"]).default("cpu"),
     env: z.enum(["main", "onnx"]).default("main"),
   }),
   "hub:setToken": z.object({ token: z.string().max(500) }),
@@ -186,6 +200,8 @@ export interface ChatSummary {
   title: string;
   createdAt: number;
   updatedAt: number;
+  /** Project folder the chat belongs to; chats are listed, recalled and run only inside it. */
+  workspaceId: string | null;
 }
 
 export interface StoredMessage {
@@ -293,6 +309,17 @@ export interface RlmApi {
   window: { minimize(): void; maximize(): void; close(): void; platform: string };
 }
 
+export interface BrowserConsoleLine {
+  level: string;
+  text: string;
+}
+
+export interface BrowserTabInfo {
+  id: string;
+  url: string;
+  title: string;
+}
+
 export interface BrowserState {
   open: boolean;
   url: string;
@@ -304,6 +331,10 @@ export interface BrowserState {
   picking: boolean;
   agent: string | null;
   error: string | null;
+  tabs: BrowserTabInfo[];
+  activeId: string | null;
+  /** Console of the active tab, oldest first, capped. */
+  console: BrowserConsoleLine[];
 }
 
 export interface BrowserScreenshot {
