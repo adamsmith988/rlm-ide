@@ -13,6 +13,7 @@ const CATEGORIES = [
   ["agent", "Agent & compaction"],
   ["local", "Local inference"],
   ["appearance", "Appearance"],
+  ["skills", "Skills & MCP"],
   ["about", "About"],
 ] as const;
 type Cat = (typeof CATEGORIES)[number][0];
@@ -28,9 +29,9 @@ export function SettingsScreen() {
         <div className="relative mx-auto max-w-[920px] px-10 pb-6 pt-10">
           <div className="smallcaps">Preferences</div>
           <h1 className="heading m-0 mt-1 text-[44px] leading-none">Settings</h1>
-          <div className="mt-6 grid grid-cols-4 gap-2.5 lg:grid-cols-7">
+          <div className="mt-6 grid grid-cols-4 gap-2.5 lg:grid-cols-8">
             {CATEGORIES.map(([id, label]) => (
-              <button key={id} className={`tile ${cat === id ? "on" : ""}`} onClick={() => setCat(id)}>
+              <button key={id} className={`tile ${cat === id ? "on" : ""}`} data-testid={`settings-${id}`} onClick={() => setCat(id)}>
                 {label}
               </button>
             ))}
@@ -44,6 +45,7 @@ export function SettingsScreen() {
         {cat === "agent" && <AgentSection s={s} />}
         {cat === "local" && <LocalSection s={s} />}
         {cat === "appearance" && <AppearanceSection s={s} />}
+        {cat === "skills" && <SkillsMcpSection s={s} />}
         {cat === "about" && <AboutSection s={s} />}
       </div>
     </div>
@@ -64,8 +66,8 @@ function MemorySection({ s }: { s: Settings }) {
       <Row label="Enable memory" hint="When off, nothing is stored or recalled.">
         <Toggle value={m.enabled} onChange={(v) => set({ enabled: v })} />
       </Row>
-      <Row label="Long-term scope" hint="Share facts across all projects, or keep them per workspace.">
-        <Select value={m.longTermScope} options={[["user", "All projects"], ["workspace", "Per workspace"]]} onChange={(v) => set({ longTermScope: v })} />
+      <Row label="Long-term scope" hint="Per project: facts about you follow you everywhere, facts about a project stay in that project. All projects: every fact is recalled everywhere.">
+        <Select value={m.longTermScope} options={[["workspace", "Per project"], ["user", "All projects"]]} onChange={(v) => set({ longTermScope: v })} />
       </Row>
       <Row label="Only learn what I said" hint="Facts must be grounded in your messages, not the assistant's.">
         <Toggle value={m.factRequireUserGrounding} onChange={(v) => set({ factRequireUserGrounding: v })} />
@@ -82,7 +84,129 @@ function MemorySection({ s }: { s: Settings }) {
       <Row label="Duplicate threshold" hint="New facts this similar to an existing one update it instead.">
         <Ratio value={m.factDedupScore} onChange={(v) => set({ factDedupScore: v })} />
       </Row>
+      <Row label="Always recall" hint="When you have at most this many facts, all of them are included.">
+        <Num value={m.alwaysRecallFacts} min={0} max={50} onChange={(v) => set({ alwaysRecallFacts: v ?? 0 })} />
+      </Row>
+      <Row label="New facts per turn" hint="How many facts one exchange can add.">
+        <Num value={m.factMaxAddsPerTurn} min={0} max={20} onChange={(v) => set({ factMaxAddsPerTurn: v ?? 0 })} />
+      </Row>
+      <Row label="Fact length" hint="Longer text is treated as pasted content, not a fact.">
+        <Num value={m.factMaxChars} min={40} max={2000} onChange={(v) => set({ factMaxChars: v ?? 200 })} suffix="chars" />
+      </Row>
+      <Row label="Skip short messages" hint="Messages shorter than this are not distilled into facts.">
+        <Num value={m.factMinUserChars} min={0} max={200} onChange={(v) => set({ factMinUserChars: v ?? 0 })} suffix="chars" />
+      </Row>
+      <Row label="Recent turns kept" hint="How many recent exchanges stay in the prompt before older ones are recalled from memory.">
+        <Num value={m.historyKeep} min={0} max={50} onChange={(v) => set({ historyKeep: v ?? 0 })} />
+      </Row>
+      <Row label="Memory in the prompt" hint="Character budget for recalled facts and chat excerpts.">
+        <Num value={m.promptMaxChars} min={200} max={20000} onChange={(v) => set({ promptMaxChars: v ?? 4000 })} suffix="chars" />
+      </Row>
+      <div className="mt-3 text-[12px] leading-relaxed text-dim">
+        Each project keeps its own chats and project facts. Facts about you (not tied to a folder) follow you into every project. Opening another folder does not load the previous project's chats.
+      </div>
     </Section>
+  );
+}
+
+function SkillsMcpSection({ s }: { s: Settings }) {
+  const patch = usePatch();
+  const skills = s.skills;
+  const mcp = s.mcp;
+  const [project, setProject] = useState<Array<{ name: string; description: string; files: string[] }>>([]);
+  const [mcpStatus, setMcpStatus] = useState<Array<{ id: string; name: string; error: string | null; tools: Array<{ name: string }> }>>([]);
+  useEffect(() => {
+    void call<Array<{ name: string; description: string; source: string; files: string[] }>>("skills:list", {})
+      .then((list) => setProject(list.filter((x) => x.source === "project")))
+      .catch(() => setProject([]));
+  }, [s.skills]);
+  useEffect(() => {
+    let cancelled = false;
+    const refresh = (full = false) =>
+      void call<typeof mcpStatus>(full ? "mcp:refresh" : "mcp:status", {})
+        .then((list) => {
+          if (!cancelled) setMcpStatus(list);
+        })
+        .catch(() => {
+          if (!cancelled) setMcpStatus([]);
+        });
+    refresh(true);
+    const t = window.setInterval(() => refresh(false), 4000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(t);
+    };
+  }, [s.mcp]);
+  const setSkill = (id: string, p: Partial<(typeof skills)[number]>) => patch({ skills: skills.map((x) => (x.id === id ? { ...x, ...p } : x)) });
+  const statusFor = (id: string, name: string) => mcpStatus.find((x) => x.id === id || x.name === name);
+  return (
+    <>
+      <Section title="Project skills" hint="Folders in .rlm/skills/<name>/ with a SKILL.md. The agent loads them with skills.read and extra files with skills.read_file.">
+        {project.length === 0 && <div className="text-[12px] text-dim">No project skills yet. Add .rlm/skills/&lt;name&gt;/SKILL.md in this folder.</div>}
+        {project.map((sk) => (
+          <div key={sk.name} className="mb-2 rounded-[12px] border border-line px-3 py-2" data-testid="project-skill">
+            <div className="font-code text-[13px]">/{sk.name}</div>
+            {sk.description && <div className="mt-0.5 text-[12px] text-dim">{sk.description}</div>}
+            {sk.files.length > 0 && <div className="mt-1 text-[11px] text-faint">{sk.files.join(" · ")}</div>}
+          </div>
+        ))}
+      </Section>
+      <Section title="Your skills" hint="These follow you across projects. Write the full procedure. The agent loads them with skills.read when a request matches. Names are letters, numbers, dots, and dashes.">
+        {skills.map((sk) => (
+          <div key={sk.id} className="mb-3 rounded-[12px] border border-line p-3" data-testid="skill-editor">
+            <div className="mb-2 flex items-center gap-2">
+              <Text value={sk.name} width={180} mono onChange={(v) => setSkill(sk.id, { name: v.trim().replace(/[^\w.-]/g, "").slice(0, 40) || sk.name })} />
+              <Text value={sk.description} width={280} placeholder="What this skill is for" onChange={(v) => setSkill(sk.id, { description: v })} />
+              <Toggle value={sk.enabled} onChange={(v) => setSkill(sk.id, { enabled: v })} />
+              <button className="btn btn-sm btn-danger ml-auto" onClick={() => patch({ skills: skills.filter((x) => x.id !== sk.id) })}>
+                Remove
+              </button>
+            </div>
+            <textarea className="input min-h-[88px] w-full p-2 font-code text-[12px]" value={sk.body} placeholder="Full procedure the agent must follow" onChange={(e) => setSkill(sk.id, { body: e.target.value })} />
+          </div>
+        ))}
+        <button
+          className="btn btn-sm"
+          onClick={() => patch({ skills: [...skills, { id: crypto.randomUUID(), name: `skill-${skills.length + 1}`, description: "", body: "", enabled: true }] })}
+        >
+          Add skill
+        </button>
+      </Section>
+      <Section title="MCP servers" hint="Each server is a local command (not a shell). The agent uses mcp.list and mcp.call. Do not put secrets in the environment box; it is saved in settings.">
+        {mcp.map((sv) => {
+          const st = statusFor(sv.id, sv.name);
+          const live = sv.enabled ? (st?.error ? `error: ${st.error}` : st ? `${st.tools.length} tools` : "starting…") : "disabled";
+          return (
+            <div key={sv.id} className="mb-3 rounded-[12px] border border-line p-3" data-testid="mcp-editor">
+              <div className="mb-2 flex flex-wrap items-center gap-2">
+                <Text value={sv.name} width={160} placeholder="Name" onChange={(v) => patch({ mcp: mcp.map((x) => (x.id === sv.id ? { ...x, name: v } : x)) })} />
+                <Text value={sv.command} width={220} mono placeholder="npx" onChange={(v) => patch({ mcp: mcp.map((x) => (x.id === sv.id ? { ...x, command: v } : x)) })} />
+                <Toggle value={sv.enabled} onChange={(v) => patch({ mcp: mcp.map((x) => (x.id === sv.id ? { ...x, enabled: v } : x)) })} />
+                <span className="font-code text-[11px] text-dim" data-testid={`mcp-live-${sv.id}`}>
+                  {live}
+                </span>
+                <button className="btn btn-sm btn-danger ml-auto" onClick={() => patch({ mcp: mcp.filter((x) => x.id !== sv.id) })}>
+                  Remove
+                </button>
+              </div>
+              <Text value={sv.args} width={520} mono placeholder="Arguments, quoted when they contain spaces" onChange={(v) => patch({ mcp: mcp.map((x) => (x.id === sv.id ? { ...x, args: v } : x)) })} />
+              <textarea
+                className="input mt-2 min-h-[64px] w-full p-2 font-code text-[12px]"
+                value={sv.env}
+                placeholder={"KEY=value\n# no secrets"}
+                onChange={(e) => patch({ mcp: mcp.map((x) => (x.id === sv.id ? { ...x, env: e.target.value } : x)) })}
+              />
+            </div>
+          );
+        })}
+        <button
+          className="btn btn-sm"
+          onClick={() => patch({ mcp: [...mcp, { id: crypto.randomUUID(), name: `server-${mcp.length + 1}`, command: "npx", args: "", env: "", enabled: false }] })}
+        >
+          Add MCP server
+        </button>
+      </Section>
+    </>
   );
 }
 
@@ -162,6 +286,20 @@ function AgentSection({ s }: { s: Settings }) {
           <Num value={r.cellOutputLimitChars} min={1024} onChange={(v) => setR({ cellOutputLimitChars: v ?? 16000 })} suffix="chars" width={110} />
         </Row>
       </Section>
+      <Section title="Runaway replies" hint="A step whose reasoning runs past these limits, or that keeps repeating itself, is stopped and the model is told to act.">
+        <Row label="Reasoning per step" hint="Tokens of reasoning before the step is stopped.">
+          <Num value={r.thinkingMaxTokens} min={256} onChange={(v) => setR({ thinkingMaxTokens: v ?? 8192 })} suffix="tokens" width={110} />
+        </Row>
+        <Row label="Reasoning time per step" hint="Slow local models reach the token limit only after a long time.">
+          <Num value={r.thinkingMaxSec} min={10} onChange={(v) => setR({ thinkingMaxSec: v ?? 180 })} suffix="sec" />
+        </Row>
+        <Row label="Stops in a row before giving up">
+          <Num value={r.maxCutsInARow} min={1} max={20} onChange={(v) => setR({ maxCutsInARow: v ?? 3 })} />
+        </Row>
+        <Row label="Hand large messages to the REPL" hint="Messages larger than this share of the context window go to the REPL as user_message; the agent reads them in parts.">
+          <Ratio value={r.largeInputShare} onChange={(v) => setR({ largeInputShare: v })} min={0.05} max={0.9} />
+        </Row>
+      </Section>
       <Section title="Compaction" hint="When history fills its share of the context window, older turns are folded into a structured checkpoint.">
         <Row label="History share of window">
           <Ratio value={c.historyShare} onChange={(v) => setC({ historyShare: v })} min={0.1} max={0.95} />
@@ -192,6 +330,12 @@ function LocalSection({ s }: { s: Settings }) {
     <Section title="Local inference" hint="Settings for the built-in FrogNano model.">
       <Row label="Device" hint={inf ? `Current: ${inf.device} · ${inf.status}${inf.detail ? ` — ${inf.detail}` : ""}` : "Starts on first use."}>
         <Select value={l.preferredDevice} options={[["auto", "Auto (GPU, then CPU)"], ["webgpu", "GPU (WebGPU)"], ["cpu", "CPU"]]} onChange={(v) => set({ preferredDevice: v })} />
+      </Row>
+      <Row label="CPU threads" hint="Used when the model runs on the CPU. 0 = one per physical core, usually fastest.">
+        <Num value={l.cpuThreads} min={0} onChange={(v) => set({ cpuThreads: v ?? 0 })} width={100} />
+      </Row>
+      <Row label="GPU memory headroom" hint="Free GPU memory needed beyond the model's weights before it loads on an NVIDIA GPU; with less, Auto uses the CPU.">
+        <Num value={l.gpuHeadroomMB} min={0} onChange={(v) => set({ gpuHeadroomMB: v ?? 1536 })} suffix="MB" width={100} />
       </Row>
       <Row label="Context cap" hint="Upper bound on the local context. Larger needs more GPU memory for the KV cache.">
         <Num value={l.localContextCap} min={2048} onChange={(v) => set({ localContextCap: v ?? 32768 })} suffix="tokens" width={100} />
