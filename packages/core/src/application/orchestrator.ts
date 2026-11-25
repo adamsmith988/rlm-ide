@@ -57,6 +57,8 @@ export interface OrchestratorDeps {
   readMention: (path: string) => Promise<string>;
   /** Per-chat task boards and wake-ups; without it the agent has no board and cannot schedule itself. */
   boards?: TaskBoards;
+  /** Catalog of enabled skills for the system prompt. */
+  skillsBlock?: () => string;
 }
 
 /** Application facade: every use case the driving adapters (IPC, tests, evals) call. */
@@ -110,15 +112,36 @@ export class Orchestrator {
 
   // ---------- chats ----------
 
+  /** Chats of the open project folder only. */
   listChats(): Promise<ChatSummary[]> {
-    return this.d.conversations.listChats();
+    return this.d.conversations.listChats(this.d.workspace.root());
   }
 
   createChat(title: string): Promise<ChatSummary> {
-    return this.d.conversations.createChat(title);
+    return this.d.conversations.createChat(title, this.d.workspace.root());
+  }
+
+  /** Kernels of chats that are not running keep the old project's files and variables; a folder switch ends them. */
+  async workspaceChanged(): Promise<void> {
+    await this.engine.shutdownIdleKernels((chatId) => this.runner.isActive(chatId));
+  }
+
+  /** Refuses a chat that belongs to a different project folder. */
+  private async requireChat(chatId: string): Promise<ChatSummary> {
+    const chat = await this.d.conversations.getChat(chatId);
+    if (!chat) throw new Error("chat not found");
+    const root = this.d.workspace.root();
+    if (chat.workspaceId && root && chat.workspaceId !== root) throw new Error(`That chat belongs to another project (${chat.workspaceId}). Open that folder to use it.`);
+    return chat;
+  }
+
+  async renameChat(chatId: string, title: string): Promise<void> {
+    await this.requireChat(chatId);
+    await this.d.conversations.renameChat(chatId, title);
   }
 
   async deleteChat(chatId: string): Promise<void> {
+    await this.requireChat(chatId);
     this.disarm(chatId);
     await this.d.boards?.drop(chatId);
     await this.engine.dropChat(chatId);
@@ -127,6 +150,7 @@ export class Orchestrator {
   }
 
   async messages(chatId: string): Promise<StoredMessage[]> {
+    await this.requireChat(chatId);
     const turns = await this.d.conversations.getTurns(chatId);
     const out: StoredMessage[] = [];
     for (const t of turns) {
@@ -137,6 +161,24 @@ export class Orchestrator {
     return out;
   }
 
+  /** A markdown transcript and a JSON backup. Both stay inside the open project. */
+  async exportChat(chatId: string): Promise<{ title: string; markdown: string; backup: string }> {
+    const chat = await this.requireChat(chatId);
+    const msgs = await this.messages(chatId);
+    const lines = [`# ${chat.title}`, "", `Project: ${chat.workspaceId ?? "(no folder)"}`, ""];
+    for (const m of msgs) {
+      lines.push(`## ${m.role === "user" ? "You" : "Agent"}`, "", m.text || "(no text)", "");
+    }
+    const backup = {
+      id: chat.id,
+      title: chat.title,
+      workspaceId: chat.workspaceId,
+      exportedAt: this.d.clock.now(),
+      messages: msgs.map((m) => ({ role: m.role, text: m.text, status: m.status, createdAt: m.createdAt })),
+    };
+    return { title: chat.title, markdown: lines.join("\n"), backup: JSON.stringify(backup, null, 2) };
+  }
+
   async checkpoint(chatId: string): Promise<{ summary: string; throughIdx: number } | null> {
     return latestCheckpoint(await this.d.conversations.getTurns(chatId));
   }
@@ -145,6 +187,11 @@ export class Orchestrator {
 
   async send(args: { chatId: string; text: string; editorContext: EditorContextInput; toolGroups?: string[]; origin?: "user" | "wakeup" }): Promise<{ turnId: string }> {
     if (this.runner.isActive(args.chatId)) throw new Error("A turn is already running in this chat. Stop it first.");
+    const chat = await this.d.conversations.getChat(args.chatId);
+    if (!chat) throw new Error("This chat no longer exists.");
+    const root = this.d.workspace.root();
+    if (chat.workspaceId && chat.workspaceId !== root) throw new Error(`This chat belongs to the project ${chat.workspaceId}. Open that folder to continue it.`);
+    if (!chat.workspaceId && root) await this.d.conversations.setChatWorkspace(chat.id, root);
     const prior = await this.d.conversations.getTurns(args.chatId);
     const turn = await this.d.conversations.appendTurn({
       id: newId("turn"),
@@ -215,14 +262,16 @@ export class Orchestrator {
     if (!b.wakeup) return;
     if (b.wakeup.at > now + 1000) return this.arm(b);
     if (this.runner.isActive(chatId)) return this.arm(b, 15000);
-    const root = this.d.workspace.root();
-    if (!root || (b.wakeup.workspace && root !== b.wakeup.workspace)) {
-      this.d.log.info(`wake-up for chat ${chatId} waits for workspace ${b.wakeup.workspace ?? "(any)"}`);
-      return this.arm(b, root ? 60000 : 10000);
-    }
-    if (!(await this.d.conversations.listChats()).some((c) => c.id === chatId)) {
+    const chat = await this.d.conversations.getChat(chatId);
+    if (!chat) {
       await boards.drop(chatId);
       return;
+    }
+    const root = this.d.workspace.root();
+    const wanted = chat.workspaceId ?? b.wakeup.workspace;
+    if (!root || (wanted && root !== wanted)) {
+      this.d.log.info(`wake-up for chat ${chatId} waits for workspace ${wanted ?? "(any)"}`);
+      return this.arm(b, root ? 60000 : 10000);
     }
     const limit = this.d.settings.get().rlm.maxAutoWakeups;
     if (b.autoWakeups >= limit) {
@@ -321,7 +370,7 @@ export class Orchestrator {
       const all = this.d.tools.list();
       const groups = args.toolGroups && args.toolGroups.length ? new Set(args.toolGroups) : null;
       const toolIds = new Set(all.filter((t) => !groups || groups.has(t.group)).map((t) => t.id));
-      const subagentToolIds = new Set(all.filter((t) => !t.sideEffects && t.group !== "task").map((t) => t.id));
+      const subagentToolIds = new Set(all.filter((t) => t.group !== "task").map((t) => t.id));
 
       // 5. engine
       const conversationText = () => [...verbatim.map((t) => `User: ${t.userText}\nAssistant: ${t.assistantText}`), `User: ${args.text}`].join("\n\n");
@@ -332,7 +381,18 @@ export class Orchestrator {
         userText,
         verbatim: comp.kept,
         checkpoint: comp.checkpoint,
-        blocks: { memory: recall.block, pinned, editor, clock: new Date(this.d.clock.now()).toString(), persona: s.persona },
+        blocks: {
+          memory: recall.block,
+          pinned,
+          editor,
+          clock: new Date(this.d.clock.now()).toString(),
+          persona: s.persona,
+          skills: this.d.skillsBlock?.()
+            ?? s.skills
+              .filter((sk) => sk.enabled && sk.body.trim())
+              .map((sk) => `### /${sk.name}\n${sk.description}\n${sk.body}`)
+              .join("\n\n"),
+        },
         limits: modelLimits,
         rlm: s.rlm,
         compact: s.compact,
