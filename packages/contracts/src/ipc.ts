@@ -20,9 +20,33 @@ export const IpcSchemas = {
   "fs:create": z.object({ path: z.string(), kind: z.enum(["file", "dir"]) }),
   "fs:rename": z.object({ from: z.string(), to: z.string() }),
   "fs:delete": z.object({ path: z.string() }),
-  "fs:search": z.object({ query: z.string().min(1), maxResults: z.number().int().positive().max(2000).default(300) }),
+  "fs:search": z.object({
+    query: z.string().min(1),
+    maxResults: z.number().int().positive().max(2000).default(300),
+    caseSensitive: z.boolean().default(false),
+    wholeWord: z.boolean().default(false),
+    regex: z.boolean().default(false),
+    excludePreset: z.enum(["default", "hideRlm"]).default("default"),
+  }),
+  "fs:replaceInFiles": z.object({
+    edits: z
+      .array(
+        z.object({
+          path: z.string().min(1),
+          line: z.number().int().positive(),
+          from: z.string(),
+          to: z.string(),
+        }),
+      )
+      .max(5000),
+  }),
   "fs:listFiles": z.object({ limit: z.number().int().positive().max(50000).default(20000) }),
-  "pty:create": z.object({ cols: z.number().int().positive(), rows: z.number().int().positive() }),
+  /** Snapshot file content into local history (best-effort; may return null if oversized). */
+  "history:snapshot": z.object({ path: z.string().min(1), content: z.string() }),
+  "history:list": z.object({ path: z.string().min(1) }),
+  "history:restore": z.object({ path: z.string().min(1), id: z.string().min(1) }),
+  "pty:create": z.object({ cols: z.number().int().positive(), rows: z.number().int().positive(), profileId: z.string().max(120).optional() }),
+  "pty:profiles": z.object({}),
   "pty:write": z.object({ id: z.string(), data: z.string() }),
   "pty:resize": z.object({ id: z.string(), cols: z.number().int().positive(), rows: z.number().int().positive() }),
   "pty:kill": z.object({ id: z.string() }),
@@ -306,7 +330,15 @@ export interface RlmApi {
   onTeamEvent(cb: (e: { connId: string; type: string; data: unknown }) => void): () => void;
   /** Where the browser page should be drawn (window coordinates); fire-and-forget. */
   browserBounds(bounds: { x: number; y: number; width: number; height: number }, visible: boolean): void;
-  window: { minimize(): void; maximize(): void; close(): void; platform: string };
+  window: {
+    minimize(): void;
+    maximize(): void;
+    close(): void;
+    closeOk(): void;
+    setZoom(factor: number): void;
+    onCloseAsk(cb: () => void): () => void;
+    platform: string;
+  };
 }
 
 export interface BrowserConsoleLine {

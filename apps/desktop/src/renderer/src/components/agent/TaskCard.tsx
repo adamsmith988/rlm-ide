@@ -35,7 +35,7 @@ export function TaskCard({ chatId }: { chatId: string }) {
     }
   };
   return (
-    <div className="mx-3 mb-2 rounded-[14px] border-[1.5px] border-ink px-3 py-2" data-testid="task-card">
+    <div className="mx-3 mb-2 rounded-md border border-stroke-strong border-ink px-3 py-2" data-testid="task-card">
       <button className="flex w-full items-center gap-2 text-left" onClick={() => setOpen(!open)}>
         <span className="text-[9.5px] font-bold uppercase tracking-[0.16em] text-dim">Task</span>
         {board.steps.length > 0 && (

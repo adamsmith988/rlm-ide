@@ -32,6 +32,8 @@ export interface ToolHostServices {
     read: (name: string) => unknown;
     readFile: (name: string, path: string) => Promise<string>;
   };
+  /** Snapshot existing content before an agent write (local history). */
+  beforeFileWrite?: (relPath: string, content: string) => Promise<void>;
 }
 
 const s = (description: string, extra: Record<string, unknown> = {}) => ({ type: "string" as const, description, ...extra });
@@ -243,6 +245,7 @@ export function createBuiltinTools(svc: ToolHostServices): ToolImpl[] {
         const rel = relPath(ctx.workspaceRoot, abs);
         const content = String(a.content);
         const before = await readText(abs).catch(() => null);
+        if (before !== null) await svc.beforeFileWrite?.(rel, before).catch(() => undefined);
         await fs.mkdir(path.dirname(abs), { recursive: true });
         await fs.writeFile(abs, content, "utf8");
         const notes: string[] = [];
@@ -298,8 +301,9 @@ export function createBuiltinTools(svc: ToolHostServices): ToolImpl[] {
         const abs = resolveInside(ctx.workspaceRoot, String(a.path));
         const before = await readText(abs);
         const after = editResult(before, String(a.old_string), String(a.new_string), Boolean(a.replace_all));
-        await fs.writeFile(abs, after, "utf8");
         const rel = relPath(ctx.workspaceRoot, abs);
+        await svc.beforeFileWrite?.(rel, before).catch(() => undefined);
+        await fs.writeFile(abs, after, "utf8");
         const problem = await syntaxProblem(abs, after, rel);
         if (problem) ctx.notice?.(problem);
         return `edited ${rel}${problem ? `; ${problem}` : ""}`;

@@ -31,6 +31,7 @@ export default defineConfig({
       "@fontsource/inter": resolve(__dirname, "../../../.tmp-vite-web/node_modules/@fontsource/inter"),
       "@fontsource/jetbrains-mono": resolve(__dirname, "../../../.tmp-vite-web/node_modules/@fontsource/jetbrains-mono"),
       "@fontsource/playfair-display": resolve(__dirname, "../../../.tmp-vite-web/node_modules/@fontsource/playfair-display"),
+      "@fontsource/vazirmatn": resolve(__dirname, "node_modules/@fontsource/vazirmatn"),
     },
   },
   server: {

@@ -155,7 +155,13 @@ export class Orchestrator {
     const out: StoredMessage[] = [];
     for (const t of turns) {
       out.push({ id: `${t.id}:u`, chatId, turnId: t.id, role: "user", text: t.userText, createdAt: t.createdAt, status: "done", origin: t.meta.origin ?? "user" });
-      const events = t.status === "running" ? this.runner.bufferedEvents(t.id) : ((await this.d.conversations.getTurnEvents(t.id)) as TurnEvent[]);
+      // Finished turns: text only. Replaying stored tool/edit/cell events (often multi‑MB file
+      // diffs) has OOMed the Electron renderer the moment the user clicks a chat.
+      let events: TurnEvent[] = [];
+      if (t.status === "running") {
+        const raw = this.runner.bufferedEvents(t.id);
+        events = raw.length > 200 ? raw.slice(-200) : raw;
+      }
       out.push({ id: `${t.id}:a`, chatId, turnId: t.id, role: "assistant", text: t.assistantText, createdAt: t.createdAt, status: t.status, events, feedback: t.meta.feedback ?? null });
     }
     return out;

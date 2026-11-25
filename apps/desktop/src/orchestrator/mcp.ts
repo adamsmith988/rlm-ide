@@ -293,7 +293,7 @@ export function parseEnv(text: string): Record<string, string> {
  */
 export function spawnMcpProcess(command: string, args: string[], extraEnv: Record<string, string>): ChildProcessWithoutNullStreams {
   const env = { ...process.env, ...extraEnv };
-  const opts = { stdio: ["pipe", "pipe", "pipe"] as const, env, windowsHide: true };
+  const opts = { stdio: ["pipe", "pipe", "pipe"] as Array<"pipe">, env, windowsHide: true };
   if (process.platform !== "win32") {
     return spawn(command, args, opts) as ChildProcessWithoutNullStreams;
   }

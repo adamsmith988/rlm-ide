@@ -15,30 +15,30 @@ export function StatusBar() {
   const infTone = !inf ? "dim" : /^(failed|crashed)/.test(inf.status) ? "err" : inf.status.startsWith("ready") && inf.device !== "cpu" ? "ok" : "warn";
   const speed = inf && /tok\/s/.test(inf.status) ? inf.status.replace(/^ready · /, "") : null;
   return (
-    <footer className="flex shrink-0 items-center gap-4 border-t border-line bg-bg px-3 text-[11.5px] text-dim" style={{ height: "var(--statusbar-h)" }}>
+    <footer className="flex shrink-0 items-center gap-3 overflow-hidden border-t border-line bg-bg px-3 text-[11.5px] text-dim" style={{ height: "var(--statusbar-h)" }}>
       {workspace && git.branch && (
-        <span className="flex items-center gap-1.5">
+        <span className="flex shrink-0 items-center gap-1.5">
           <IGit size={12} /> {git.branch}
           {git.dirty > 0 && <span className="text-faint">· {git.dirty} changed</span>}
         </span>
       )}
-      {tab && tab.kind === "file" && <span className="mono text-faint">{tab.path}</span>}
-      <div className="flex-1" />
+      {tab && tab.kind === "file" && <span className="mono min-w-0 truncate text-faint">{tab.path}</span>}
+      <div className="min-w-2 flex-1" />
       <button
-        className="flex items-center gap-1.5 hover:text-ink"
+        className="flex min-w-0 max-w-[40%] items-center gap-1.5 truncate hover:text-ink"
         onClick={() => set({ activity: "settings" })}
         title={isLocal && inf?.detail ? `Agent model: ${inf.detail}` : "Agent model"}
         data-testid="status-agent-model"
       >
         <Dot tone={isLocal ? infTone : "ok"} />
-        {agentModel?.label ?? "no model"}
-        {isLocal && inf && <span className="text-faint">· {inf.device === "none" ? inf.status : speed ? speed : inf.device}</span>}
-        {status.contextLength ? <span className="text-faint">· {Math.round(status.contextLength / 1024)}k ctx</span> : null}
+        <span className="truncate">{agentModel?.label ?? "no model"}</span>
+        {isLocal && inf && <span className="truncate text-faint">· {inf.device === "none" ? inf.status : speed ? speed : inf.device}</span>}
+        {status.contextLength ? <span className="shrink-0 text-faint">· {Math.round(status.contextLength / 1024)}k ctx</span> : null}
       </button>
-      <span className="flex items-center gap-1.5" title="Python kernel">
+      <span className="flex shrink-0 items-center gap-1.5" title="Python kernel">
         <Dot tone={status.kernel === "busy" ? "warn" : status.kernel === "down" ? "err" : "ok"} /> kernel {status.kernel}
       </span>
-      <button className="flex items-center gap-1.5 hover:text-ink" title="Memory" onClick={() => set({ activity: "memory" })}>
+      <button className="flex shrink-0 items-center gap-1.5 hover:text-ink" title="Memory" onClick={() => set({ activity: "memory" })}>
         <Dot tone={status.memory === "online" ? "ok" : status.memory === "offline" ? "err" : "dim"} /> memory {status.memory}
       </button>
     </footer>

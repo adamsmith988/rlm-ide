@@ -33,9 +33,29 @@ export class PtyService {
     private readonly onExit: (id: string, code: number) => void,
   ) {}
 
-  create(cwd: string, cols: number, rows: number): string {
+  /** Discovered shells the user may pick (closed catalog of what exists on this machine). */
+  profiles(): Array<{ id: string; label: string; path: string }> {
+    if (process.platform !== "win32") {
+      const sh = process.env.SHELL || "/bin/bash";
+      return [{ id: "default", label: path.basename(sh), path: sh }];
+    }
+    const root = process.env.SystemRoot ?? process.env.windir ?? "C:\\Windows";
+    const candidates: Array<{ id: string; label: string; path: string }> = [
+      { id: "powershell", label: "Windows PowerShell", path: path.win32.join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe") },
+      { id: "cmd", label: "Command Prompt", path: process.env.ComSpec || path.win32.join(root, "System32", "cmd.exe") },
+    ];
+    for (const d of (process.env.PATH ?? process.env.Path ?? "").split(";").filter(Boolean)) {
+      const pwsh = path.win32.join(d, "pwsh.exe");
+      if (existsSync(pwsh) && !candidates.some((c) => c.id === "pwsh")) candidates.splice(1, 0, { id: "pwsh", label: "PowerShell 7", path: pwsh });
+    }
+    return candidates.filter((c) => existsSync(c.path));
+  }
+
+  create(cwd: string, cols: number, rows: number, profileId?: string): string {
     const pty = require("node-pty") as { spawn(file: string, args: string[], opts: Record<string, unknown>): IPty };
-    const shell = process.platform === "win32" ? windowsShell() : process.env.SHELL || "/bin/bash";
+    const profiles = this.profiles();
+    const picked = profileId ? profiles.find((p) => p.id === profileId) : null;
+    const shell = picked?.path ?? (process.platform === "win32" ? windowsShell() : process.env.SHELL || "/bin/bash");
     const p = pty.spawn(shell, [], { name: "xterm-256color", cols, rows, cwd: cwd || os.homedir(), env: { ...process.env, TERM: "xterm-256color" } });
     const id = `pty${++this.n}`;
     this.ptys.set(id, p);

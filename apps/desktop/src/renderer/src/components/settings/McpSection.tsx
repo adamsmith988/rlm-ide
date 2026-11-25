@@ -79,7 +79,7 @@ export function McpSection({ s }: { s: Settings }) {
   return (
     <>
       <Section title="MCP plugin" hint="Model Context Protocol servers expose extra tools to the agent. The MCP plugin is independently versioned and can be updated without rebuilding the IDE.">
-        <div className="card px-4 py-3" data-testid="mcp-plugin-card">
+        <div className="card card-pad" data-testid="mcp-plugin-card">
           <div className="flex items-center gap-3">
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-2 text-[13.5px] font-semibold">
@@ -121,7 +121,7 @@ export function McpSection({ s }: { s: Settings }) {
           {v.servers.map((srv) => {
             const [label, tone] = PHASE[srv.phase];
             return (
-              <div key={srv.id} className="card px-4 py-3" data-testid={`mcp-server-${srv.id}`}>
+              <div key={srv.id} className="card card-pad" data-testid={`mcp-server-${srv.id}`}>
                 <div className="flex items-center gap-2">
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2 text-[13px] font-semibold">
@@ -242,7 +242,7 @@ export function McpSection({ s }: { s: Settings }) {
         </div>
         <div className="flex flex-col gap-2">
           {catalog.map((e) => (
-            <div key={e.id} className="card flex items-center gap-3 px-4 py-3">
+            <div key={e.id} className="card card-pad flex items-center gap-3">
               <div className="min-w-0 flex-1">
                 <div className="text-[13px] font-semibold">{e.title}</div>
                 <div className="text-[11.5px] text-dim">{e.description}</div>

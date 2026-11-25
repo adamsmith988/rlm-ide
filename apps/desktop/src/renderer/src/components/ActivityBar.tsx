@@ -11,7 +11,7 @@ const ITEMS: Array<{ id: Activity; label: string; icon: typeof IFiles; needsWs?:
 
 const SCREENS = new Set<Activity>(["team", "hub", "memory", "settings"]);
 
-export function ActivityBar() {
+export function ActivityBar({ edge = "left" }: { edge?: "left" | "right" }) {
   const { activity, sidebar, workspace, git, set } = useApp();
   const unread = useTeam((s) => s.unread);
   const pick = (id: Activity) => {
@@ -27,7 +27,7 @@ export function ActivityBar() {
         aria-label={label}
         data-testid={`activity-${id}`}
         onClick={() => pick(id)}
-        className="relative flex h-10 w-10 items-center justify-center rounded-[12px] transition-colors"
+        className="relative flex h-10 w-10 items-center justify-center rounded-md transition-colors"
         style={{ background: on ? "var(--accent)" : "transparent", color: on ? "var(--accent-ink)" : "var(--text-dim)" }}
       >
         <Icon size={19} />
@@ -38,7 +38,12 @@ export function ActivityBar() {
     );
   };
   return (
-    <nav className="flex shrink-0 flex-col items-center gap-1.5 border-r border-line bg-bg py-2" style={{ width: "var(--activity-w)" }}>
+    <nav
+      className={`flex shrink-0 flex-col items-center gap-1.5 bg-bg py-2 ${edge === "right" ? "border-l border-line" : "border-r border-line"}`}
+      style={{ width: "var(--activity-w)" }}
+      data-testid="activity-bar"
+      data-edge={edge}
+    >
       {ITEMS.filter((i) => !i.needsWs || workspace).map((i) => btn(i.id, i.label, i.icon, i.id === "git" ? git.dirty : undefined))}
       {btn("team", "Team hub", ITeam, unread)}
       {btn("hub", "Models hub", IDownload)}

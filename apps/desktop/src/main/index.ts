@@ -1,12 +1,13 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, net, protocol, shell } from "electron";
+import { app, BrowserWindow, clipboard, dialog, ipcMain, net, protocol, screen, shell } from "electron";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { spawn, spawnSync } from "node:child_process";
-import { BUILTIN, IpcSchemas, type HubDeployRequest, type IpcChannel, type LocalModelStatus, type Settings } from "@rlm/contracts";
+import { BUILTIN, IpcSchemas, mergeWorkspaceSettings, searchExcludeDirs, type HubDeployRequest, type IpcChannel, type LocalModelStatus, type Settings } from "@rlm/contracts";
 import { bytesOnDisk, downloadModel, importModel, isInstalled, loadManifest, totalBytes, type ModelManifest } from "@rlm/inference/src/model_manager";
 import { FsService } from "./fs_service";
 import { InferenceHost } from "./inference_host";
+import { LocalHistory } from "./local_history";
 import { OrchestratorHost, type OrchestratorEvent } from "./orchestrator_host";
 import { BrowserService } from "./browser_service";
 import { checkPage, type PageCheckArgs } from "./page_check";
@@ -18,6 +19,8 @@ import { canonicalFolder, FolderLocks, folderFromArgv, secondarySessionDir } fro
 import { TeamManager } from "./team_manager";
 import { HubService, OmniRouteService } from "@rlm/hub";
 
+// Renderer was OOMing (white empty window) under Soft/Mist + workbench; give V8 more headroom.
+app.commandLine.appendSwitch("js-flags", "--max-old-space-size=8192");
 // WebGPU for the built-in model (Linux needs Vulkan enabled explicitly).
 app.commandLine.appendSwitch("enable-unsafe-webgpu");
 if (process.platform === "linux") {
@@ -42,6 +45,7 @@ if (process.env.RLM_USER_DATA) app.setPath("userData", path.resolve(process.env.
 const primary = app.requestSingleInstanceLock();
 if (!primary) app.setPath("sessionData", secondarySessionDir(app.getPath("userData")));
 const folderLocks = new FolderLocks(path.join(app.getPath("userData"), "locks"));
+folderLocks.sweepDead();
 
 protocol.registerSchemesAsPrivileged([
   { scheme: "rlm-model", privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true } },
@@ -51,8 +55,18 @@ protocol.registerSchemesAsPrivileged([
 let mainWindow: BrowserWindow | null = null;
 const settings = new SettingsStore(path.join(app.getPath("userData"), "settings.json"));
 const secrets = new SecretStore(path.join(app.getPath("userData"), "secrets.json"));
-const send = (channel: string, payload: unknown) => mainWindow?.webContents.send(channel, payload);
+const send = (channel: string, payload: unknown) => {
+  const win = mainWindow;
+  if (!win || win.isDestroyed()) return;
+  try {
+    if (win.webContents.isDestroyed()) return;
+    win.webContents.send(channel, payload);
+  } catch {
+    /* renderer gone (reload / crash) — ignore */
+  }
+};
 const fsService = new FsService((p) => send("fs:changed", { path: p }));
+const localHistory = new LocalHistory();
 const pty = new PtyService(
   (id, data) => send("pty:data", { id, data }),
   (id, code) => send("pty:exit", { id, code }),
@@ -116,7 +130,10 @@ const orch = new OrchestratorHost((e: OrchestratorEvent) => {
     const reply = (ok: boolean, value: unknown, error?: string) => orch.post({ kind: "host-response", id: e.id, ok, value, error });
     let work: Promise<unknown>;
     if (e.type === "check-page") work = checkPage(e.args as unknown as PageCheckArgs);
-    else if (e.type.startsWith("browser:")) {
+    else if (e.type === "history-snapshot") {
+      const root = fsService.current();
+      work = root ? localHistory.snapshot(root, String(e.args.path ?? ""), String(e.args.content ?? "")) : Promise.resolve(null);
+    } else if (e.type.startsWith("browser:")) {
       work = browser.agent(e.type.slice("browser:".length), e.args);
     } else return reply(false, null, `unknown host request ${e.type}`);
     work.then(
@@ -164,11 +181,32 @@ function pushSettingsToOrchestrator(s: Settings): void {
   orch.post({ kind: "settings", settings: s, keys: secrets.all() });
 }
 
+/** When RLM_DISPLAY=secondary, place the window on a non-primary monitor before show (test harness). */
+function secondaryBounds(): { x: number; y: number; width: number; height: number } | null {
+  if (process.env.RLM_DISPLAY !== "secondary") return null;
+  const displays = screen.getAllDisplays();
+  const primary = screen.getPrimaryDisplay();
+  const other = displays.find((d) => d.id !== primary.id) ?? null;
+  if (!other) return null;
+  const a = other.workArea;
+  const width = Math.min(1440, a.width);
+  const height = Math.min(900, a.height);
+  return {
+    x: a.x + Math.max(0, Math.floor((a.width - width) / 2)),
+    y: a.y + Math.max(0, Math.floor((a.height - height) / 2)),
+    width,
+    height,
+  };
+}
+
 function createWindow(): void {
   const s = settings.get();
+  const bounds = secondaryBounds();
   mainWindow = new BrowserWindow({
-    width: 1440,
-    height: 900,
+    width: bounds?.width ?? 1440,
+    height: bounds?.height ?? 900,
+    x: bounds?.x,
+    y: bounds?.y,
     minWidth: 1100,
     minHeight: 700,
     frame: false,
@@ -184,7 +222,10 @@ function createWindow(): void {
       spellcheck: false,
     },
   });
-  mainWindow.once("ready-to-show", () => mainWindow?.show());
+  mainWindow.once("ready-to-show", () => {
+    if (bounds) mainWindow?.setBounds(bounds);
+    mainWindow?.show();
+  });
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:/.test(url)) void shell.openExternal(url);
     return { action: "deny" };
@@ -336,6 +377,15 @@ async function handle(channel: IpcChannel, payload: Record<string, unknown>): Pr
       await orch.call("workspace:set", { root });
       const recent = [root, ...settings.get().recentWorkspaces.filter((r) => r !== root)].slice(0, 10);
       settings.update({ recentWorkspaces: recent });
+      // Apply whitelisted `.rlm/settings.json` on top of user settings for this session.
+      try {
+        const raw = JSON.parse(readFileSync(path.join(root, ".rlm", "settings.json"), "utf8"));
+        const merged = mergeWorkspaceSettings(settings.get(), raw);
+        pushSettingsToOrchestrator(merged);
+        send("settings", merged);
+      } catch {
+        /* no workspace settings file */
+      }
       return { root, name: path.basename(root) };
     }
     case "fs:readDir":
@@ -351,21 +401,63 @@ async function handle(channel: IpcChannel, payload: Record<string, unknown>): Pr
     case "fs:delete":
       return fsService.delete(String(payload.path));
     case "fs:search":
-      return fsService.search(String(payload.query), Number(payload.maxResults));
+      return fsService.search(String(payload.query), Number(payload.maxResults), {
+        caseSensitive: !!payload.caseSensitive,
+        wholeWord: !!payload.wholeWord,
+        regex: !!payload.regex,
+        excludeDirs: searchExcludeDirs(payload.excludePreset === "hideRlm" ? "hideRlm" : "default"),
+      });
+    case "fs:replaceInFiles":
+      return fsService.replaceInFiles(payload.edits as Array<{ path: string; line: number; from: string; to: string }>);
     case "fs:listFiles":
       return fsService.listFiles(Number(payload.limit));
+    case "history:snapshot": {
+      const root = fsService.current();
+      if (!root) return null;
+      return localHistory.snapshot(root, String(payload.path), String(payload.content));
+    }
+    case "history:list": {
+      const root = fsService.current();
+      if (!root) return [];
+      return localHistory.list(root, String(payload.path));
+    }
+    case "history:restore": {
+      const root = fsService.current();
+      if (!root) throw new Error("no workspace");
+      return localHistory.restore(root, String(payload.path), String(payload.id));
+    }
     case "pty:create":
-      return pty.create(fsService.current() ?? "", Number(payload.cols), Number(payload.rows));
+      return pty.create(fsService.current() ?? "", Number(payload.cols), Number(payload.rows), payload.profileId ? String(payload.profileId) : undefined);
+    case "pty:profiles":
+      return pty.profiles();
     case "pty:write":
       return pty.write(String(payload.id), String(payload.data));
     case "pty:resize":
       return pty.resize(String(payload.id), Number(payload.cols), Number(payload.rows));
     case "pty:kill":
       return pty.kill(String(payload.id));
-    case "settings:get":
-      return settings.get();
-    case "settings:update":
-      return settings.update(payload.patch as Record<string, unknown>);
+    case "settings:get": {
+      const user = settings.get();
+      const root = fsService.current();
+      if (!root) return user;
+      try {
+        const raw = JSON.parse(readFileSync(path.join(root, ".rlm", "settings.json"), "utf8"));
+        return mergeWorkspaceSettings(user, raw);
+      } catch {
+        return user;
+      }
+    }
+    case "settings:update": {
+      const next = settings.update(payload.patch as Record<string, unknown>);
+      const root = fsService.current();
+      if (!root) return next;
+      try {
+        const raw = JSON.parse(readFileSync(path.join(root, ".rlm", "settings.json"), "utf8"));
+        return mergeWorkspaceSettings(next, raw);
+      } catch {
+        return next;
+      }
+    }
     case "secrets:setKey": {
       const s = settings.get();
       const key = String(payload.key ?? "").trim();
@@ -608,7 +700,16 @@ function registerIpc(): void {
   });
   ipcMain.on("window:minimize", () => mainWindow?.minimize());
   ipcMain.on("window:maximize", () => (mainWindow?.isMaximized() ? mainWindow.unmaximize() : mainWindow?.maximize()));
-  ipcMain.on("window:close", () => mainWindow?.close());
+  ipcMain.on("window:close", () => {
+    // Ask the renderer whether dirty tabs block close; it replies with window:close-ok.
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("window:close-ask");
+    else mainWindow?.close();
+  });
+  ipcMain.on("window:close-ok", () => mainWindow?.close());
+  ipcMain.on("window:set-zoom", (_e, factor: unknown) => {
+    const f = typeof factor === "number" && Number.isFinite(factor) ? factor : 1;
+    mainWindow?.webContents.setZoomFactor(Math.min(3, Math.max(0.5, f)));
+  });
 }
 
 app.whenReady().then(async () => {

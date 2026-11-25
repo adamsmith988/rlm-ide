@@ -30,6 +30,13 @@ const api: RlmApi & { pushEditorState(state: unknown): void } = {
     minimize: () => ipcRenderer.send("window:minimize"),
     maximize: () => ipcRenderer.send("window:maximize"),
     close: () => ipcRenderer.send("window:close"),
+    closeOk: () => ipcRenderer.send("window:close-ok"),
+    setZoom: (factor: number) => ipcRenderer.send("window:set-zoom", factor),
+    onCloseAsk: (cb: () => void) => {
+      const h = () => cb();
+      ipcRenderer.on("window:close-ask", h);
+      return () => ipcRenderer.removeListener("window:close-ask", h);
+    },
     platform: process.platform,
   },
 };

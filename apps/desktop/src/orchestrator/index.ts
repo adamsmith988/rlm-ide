@@ -236,6 +236,9 @@ function init(i: Record<string, unknown>): void {
         read: (name) => skills.read(name),
         readFile: (name, rel) => skills.readFile(name, rel),
       },
+      beforeFileWrite: async (relPath, content) => {
+        await hostRequest("history-snapshot", { path: relPath, content });
+      },
     }),
     ...boards.tools(),
   ]);

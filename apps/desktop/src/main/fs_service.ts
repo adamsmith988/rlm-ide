@@ -88,17 +88,30 @@ export class FsService {
     return out;
   }
 
-  async search(query: string, maxResults: number): Promise<SearchHit[]> {
-    if (!this.root) return [];
+  async search(
+    query: string,
+    maxResults: number,
+    opts?: {
+      caseSensitive?: boolean;
+      wholeWord?: boolean;
+      regex?: boolean;
+      excludeDirs?: string[];
+    },
+  ): Promise<SearchHit[]> {
+    if (!this.root || !query) return [];
+    const exclude = new Set(opts?.excludeDirs ?? ["node_modules", "dist", ".git"]);
+    const match = buildLineMatcher(query, opts);
+    if (!match) return [];
+
     const hits: SearchHit[] = [];
-    const needle = query.toLowerCase();
-    for await (const f of walk(this.root, this.root, { n: 20000 })) {
+    const limit = { n: 20000 };
+    for await (const f of walkFiltered(this.root, this.root, limit, exclude)) {
       const st = await fs.stat(f).catch(() => null);
       if (!st || st.size > 2_000_000) continue;
       if (await isProbablyBinary(f).catch(() => true)) continue;
       const lines = (await fs.readFile(f, "utf8")).split("\n");
       for (let i = 0; i < lines.length; i++) {
-        if (lines[i]!.toLowerCase().includes(needle)) {
+        if (match(lines[i]!)) {
           hits.push({ path: relPath(this.root, f), line: i + 1, text: lines[i]!.trim().slice(0, 240) });
           if (hits.length >= maxResults) return hits;
         }
@@ -106,4 +119,87 @@ export class FsService {
     }
     return hits;
   }
+
+  async replaceInFiles(edits: Array<{ path: string; line: number; from: string; to: string }>): Promise<number> {
+    if (!this.root || edits.length === 0) return 0;
+    const byPath = new Map<string, Array<{ line: number; from: string; to: string }>>();
+    for (const e of edits) {
+      const list = byPath.get(e.path) ?? [];
+      list.push(e);
+      byPath.set(e.path, list);
+    }
+    let written = 0;
+    for (const [p, fileEdits] of byPath) {
+      const abs = this.abs(p);
+      let text: string;
+      try {
+        text = await fs.readFile(abs, "utf8");
+      } catch {
+        continue;
+      }
+      const lines = text.split("\n");
+      let changed = false;
+      for (const e of fileEdits) {
+        const i = e.line - 1;
+        if (i < 0 || i >= lines.length) continue;
+        const line = lines[i]!;
+        const idx = line.indexOf(e.from);
+        if (idx >= 0) lines[i] = line.slice(0, idx) + e.to + line.slice(idx + e.from.length);
+        else lines[i] = e.to;
+        changed = true;
+      }
+      if (changed) {
+        await fs.writeFile(abs, lines.join("\n"), "utf8");
+        written++;
+      }
+    }
+    return written;
+  }
 }
+
+function escapeRe(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function buildLineMatcher(
+  query: string,
+  opts?: { caseSensitive?: boolean; wholeWord?: boolean; regex?: boolean },
+): ((line: string) => boolean) | null {
+  const caseSensitive = opts?.caseSensitive ?? false;
+  const wholeWord = opts?.wholeWord ?? false;
+  let source = opts?.regex ? query : escapeRe(query);
+  if (wholeWord) source = `\\b(?:${source})\\b`;
+  try {
+    const re = new RegExp(source, caseSensitive ? undefined : "i");
+    return (line) => re.test(line);
+  } catch {
+    return null;
+  }
+}
+
+async function* walkFiltered(
+  root: string,
+  dir: string,
+  limit: { n: number },
+  exclude: Set<string>,
+): AsyncGenerator<string> {
+  let entries: import("node:fs").Dirent[];
+  try {
+    entries = await fs.readdir(dir, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  entries.sort((a, b) => a.name.localeCompare(b.name));
+  for (const e of entries) {
+    if (limit.n <= 0) return;
+    const full = path.join(dir, e.name);
+    if (e.isDirectory()) {
+      if (exclude.has(e.name)) continue;
+      yield* walkFiltered(root, full, limit, exclude);
+    } else if (e.isFile()) {
+      limit.n--;
+      yield full;
+    }
+  }
+}
+

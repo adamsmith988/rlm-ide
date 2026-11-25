@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, call } from "./api";
+import { applyAppearance, watchSystemTheme } from "./appearance";
 import { useApp } from "./store";
 import { TitleBar } from "./components/TitleBar";
 import { ActivityBar } from "./components/ActivityBar";
@@ -40,7 +41,7 @@ export function App() {
       api.onStatus((status) => useApp.setState({ status: status as never })),
       api.onSettings((settings) => {
         useApp.setState({ settings });
-        document.documentElement.dataset.theme = settings.theme;
+        applyAppearance(settings);
       }),
       api.onFsChanged(() => {
         clearTimeout(fsTimer);
@@ -51,9 +52,28 @@ export function App() {
         }, 250);
       }),
       wireTeam((title, body) => useApp.getState().toast(`${title}: ${body}`)),
+      watchSystemTheme(() => {
+        const cur = useApp.getState().settings;
+        if (cur?.appearance.colorScheme !== "system") return;
+        applyAppearance(cur);
+        // Clone settings so Monaco / xterm subscribers re-resolve dark vs light.
+        useApp.setState({ settings: { ...cur, appearance: { ...cur.appearance } } });
+      }),
+      api.window.onCloseAsk(() => {
+        const a = useApp.getState();
+        const dirty = a.tabs.filter((t) => t.kind === "file" && t.content !== t.saved);
+        if (dirty.length && !confirm(`You have ${dirty.length} unsaved file(s). Close anyway?`)) return;
+        api.window.closeOk();
+      }),
     ];
     return () => offs.forEach((off) => off());
   }, []);
+
+  // Window zoom from the closed catalog (separate from editor font size).
+  useEffect(() => {
+    const z = s.settings?.editor?.windowZoom ?? 100;
+    api.window.setZoom(z / 100);
+  }, [s.settings?.editor?.windowZoom]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -83,6 +103,8 @@ export function App() {
   const tabs = s.tabs;
   const activeTab = s.activeTab;
   const selection = s.selection;
+  const autoSave = s.settings?.files.autoSave ?? "off";
+  const autoSaveDelayMs = s.settings?.files.autoSaveDelayMs ?? 1000;
   useEffect(() => {
     const t = setTimeout(() => {
       const tab = tabs.find((x) => x.id === activeTab);
@@ -96,17 +118,50 @@ export function App() {
     return () => clearTimeout(t);
   }, [tabs, activeTab, selection]);
 
+  // Auto-save after a delay when files.autoSave is afterDelay.
+  useEffect(() => {
+    if (autoSave !== "afterDelay") return;
+    const dirty = tabs.some((t) => t.kind === "file" && t.content !== t.saved);
+    if (!dirty) return;
+    const t = setTimeout(() => void useApp.getState().saveAllDirty(), autoSaveDelayMs);
+    return () => clearTimeout(t);
+  }, [tabs, autoSave, autoSaveDelayMs]);
+
+  // onFocusChange: save on window blur. onWindowChange: also save when the document hides
+  // (main may send a dedicated event later; visibility/blur covers the renderer side).
+  useEffect(() => {
+    if (autoSave !== "onFocusChange" && autoSave !== "onWindowChange") return;
+    const save = () => {
+      if (useApp.getState().settings?.files.autoSave !== autoSave) return;
+      void useApp.getState().saveAllDirty();
+    };
+    const onBlur = () => save();
+    window.addEventListener("blur", onBlur);
+    let onVis: (() => void) | undefined;
+    if (autoSave === "onWindowChange") {
+      onVis = () => {
+        if (document.visibilityState === "hidden") save();
+      };
+      document.addEventListener("visibilitychange", onVis);
+    }
+    return () => {
+      window.removeEventListener("blur", onBlur);
+      if (onVis) document.removeEventListener("visibilitychange", onVis);
+    };
+  }, [autoSave]);
+
   if (!ready) return <div className="h-full bg-bg" />;
 
   const screen = s.activity === "memory" || s.activity === "settings" || s.activity === "team" || s.activity === "hub";
+  const activityRight = s.settings?.appearance.activityBarSide === "right";
   return (
-    <div className="flex h-full flex-col">
+    <div className="app-shell flex h-full flex-col">
       <TitleBar />
       {!s.workspace && !screen ? (
         <Welcome />
       ) : (
         <div className="flex min-h-0 flex-1">
-          <ActivityBar />
+          {!activityRight && <ActivityBar />}
           {screen ? (
             <div className="min-w-0 flex-1 overflow-hidden">{s.activity === "memory" ? <MemoryScreen /> : s.activity === "team" ? <TeamScreen /> : s.activity === "hub" ? <HubScreen /> : <SettingsScreen />}</div>
           ) : (
@@ -143,6 +198,7 @@ export function App() {
               )}
             </>
           )}
+          {activityRight && <ActivityBar edge="right" />}
         </div>
       )}
       <StatusBar />

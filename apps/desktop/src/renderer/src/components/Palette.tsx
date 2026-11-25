@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { call, errText } from "../api";
-import { useApp } from "../store";
+import { useApp, type AppState } from "../store";
 import { useTeam } from "./team/teamStore";
 import { IFile, ISpark } from "../ui/icons";
 
@@ -9,6 +9,43 @@ interface Item {
   label: string;
   hint?: string;
   run: () => void;
+}
+
+interface HistoryEntry {
+  id: string;
+  ts: number;
+  bytes: number;
+}
+
+async function restoreLocalHistory(st: AppState): Promise<void> {
+  const tab = st.tabs.find((t) => t.id === st.activeTab) ?? (st.split ? st.tabs.find((t) => t.id === st.activeSecondary) : undefined);
+  if (!tab || tab.kind !== "file") {
+    st.toast("Open a file first", "error");
+    return;
+  }
+  try {
+    const entries = await call<HistoryEntry[]>("history:list", { path: tab.path });
+    if (!entries.length) {
+      st.toast("No local history for this file");
+      return;
+    }
+    const lines = entries.slice(0, 25).map((e, i) => `${i + 1}. ${new Date(e.ts).toLocaleString()} (${e.bytes} B)`);
+    const pick = window.prompt(`Local history — ${tab.title}\n\n${lines.join("\n")}\n\nEnter number to restore:`);
+    if (pick == null || !pick.trim()) return;
+    const n = Number(pick.trim());
+    const entry = entries[n - 1];
+    if (!entry || !Number.isFinite(n)) {
+      st.toast("Invalid selection", "error");
+      return;
+    }
+    const content = await call<string>("history:restore", { path: tab.path, id: entry.id });
+    await call("fs:writeFile", { path: tab.path, content });
+    const cur = useApp.getState();
+    cur.set({ tabs: cur.tabs.map((t) => (t.id === tab.id ? { ...t, content, saved: content } : t)) });
+    cur.toast(`Restored ${new Date(entry.ts).toLocaleString()}`);
+  } catch (e) {
+    useApp.getState().toast(errText(e), "error");
+  }
 }
 
 function fuzzy(text: string, q: string): number {
@@ -51,8 +88,25 @@ export function Palette() {
       { id: "agent", label: "Focus agent", hint: "Ctrl L", run: () => (st.set({ agent: true }), setTimeout(() => document.getElementById("composer")?.focus(), 30)) },
       { id: "sidebar", label: "Toggle sidebar", hint: "Ctrl B", run: () => st.set({ sidebar: !st.sidebar }) },
       { id: "panel", label: "Toggle terminal panel", hint: "Ctrl J", run: () => st.set({ bottom: !st.bottom }) },
-      { id: "theme", label: `Switch to ${st.settings?.theme === "dark" ? "light" : "dark"} theme`, run: () => void st.updateSettings({ theme: st.settings?.theme === "dark" ? "light" : "dark" }) },
+      {
+        id: "theme",
+        label: `Switch to ${st.settings?.theme === "dark" ? "light" : "dark"} theme`,
+        run: () => {
+          const next = st.settings?.theme === "dark" ? "light" : "dark";
+          const appearance = st.settings?.appearance;
+          void st.updateSettings({
+            theme: next,
+            appearance: appearance ? { ...appearance, colorScheme: next } : { colorScheme: next },
+          });
+        },
+      },
       { id: "save", label: "Save file", hint: "Ctrl S", run: () => st.activeTab && void st.saveTab(st.activeTab) },
+      { id: "split", label: "Toggle editor split", run: () => st.toggleSplit() },
+      {
+        id: "history-restore",
+        label: "Local History: Restore Active File",
+        run: () => void restoreLocalHistory(st),
+      },
       { id: "settings", label: "Open settings", hint: "Ctrl ,", run: () => st.set({ activity: "settings" }) },
       { id: "models", label: "Manage models", run: () => st.set({ activity: "settings" }) },
       { id: "memory", label: "Open memory", run: () => st.set({ activity: "memory" }) },

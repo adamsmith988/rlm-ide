@@ -3,8 +3,16 @@
 @import "@fontsource/inter/500.css";
 @import "@fontsource/inter/600.css";
 @import "@fontsource/jetbrains-mono/400.css";
+@import "@fontsource/playfair-display/400.css";
+@import "@fontsource/playfair-display/500.css";
+@import "@fontsource/playfair-display/600.css";
+@import "@fontsource/playfair-display/700.css";
 @import "@fontsource/playfair-display/700-italic.css";
 @import "@fontsource/playfair-display/800-italic.css";
+@import "@fontsource/vazirmatn/400.css";
+@import "@fontsource/vazirmatn/500.css";
+@import "@fontsource/vazirmatn/600.css";
+@import "@fontsource/vazirmatn/700.css";
 
 /* Design tokens. Mono palette from the reference mockups; status colors are the only hue. */
 :root,
@@ -20,8 +28,6 @@
   --text-faint: #6a6a70;
   --accent: #ffffff;
   --accent-ink: #0b0b0c;
-  --shadow: 0 0 0 1px var(--border);
-  --shadow-lg: 0 0 0 1px var(--border-strong), 0 24px 60px rgba(0, 0, 0, 0.55);
   --ok: #7fb48a;
   --warn: #d0b06a;
   --err: #d98080;
@@ -43,8 +49,6 @@
   --text-faint: #96969b;
   --accent: #111111;
   --accent-ink: #ffffff;
-  --shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 8px 24px rgba(0, 0, 0, 0.06);
-  --shadow-lg: 0 2px 6px rgba(0, 0, 0, 0.06), 0 30px 70px rgba(0, 0, 0, 0.14);
   --ok: #3f7d4c;
   --warn: #8a6a1f;
   --err: #a83a3a;
@@ -55,15 +59,71 @@
 }
 
 :root {
+  /* Chrome defaults (sharp) before settings apply; applyAppearance overwrites from presets. */
   --r-sm: 8px;
   --r-md: 14px;
   --r-lg: 20px;
+  --stroke: 1.5px;
+  --stroke-strong: 1.5px;
+  --hover-fill: var(--surface-2);
+  --selection-bg: var(--text);
+  --selection-fg: var(--bg);
+  --motion-fast: 0.08s;
+  --motion-hover: 0.15s;
+  /* Spacing scale — controls, rows, and sections read these; chrome sharp/soft retunes them. */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-7: 32px;
+  --space-8: 40px;
+  --control-h: 40px;
+  --control-h-sm: 32px;
+  --control-px: 18px;
+  --control-px-sm: 14px;
+  --control-gap: 10px;
+  --row-py: 18px;
+  --row-gap: 8px;
+  --list-py: 10px;
+  --section-gap: 44px;
+  --section-body-gap: 20px;
+  --hint-gap: 6px;
+  --nav-gap: 10px;
+  --page-px: 40px;
+  --page-py: 32px;
+  --card-px: 16px;
+  --card-py: 14px;
+  --body-line: 1.65;
+  --label-line: 1.55;
+  --gap-row: 6px;
+  --shadow: 0 0 0 1px var(--border);
+  --shadow-lg: 0 0 0 1px var(--border-strong), 0 24px 60px rgba(0, 0, 0, 0.55);
+  /* Font defaults; applyAppearance keeps --font-head in sync with --font-ui. */
   --font-ui: "Inter", system-ui, sans-serif;
-  --font-head: "Playfair Display", "Instrument Serif", Georgia, serif;
+  --font-head: "Inter", system-ui, sans-serif;
   --font-code: "JetBrains Mono", ui-monospace, monospace;
+  --ui-font-size: 13px;
+  --chat-font-size: 13px;
+  --terminal-font-size: 13px;
+  --editor-line-height: 1.6;
+  --terminal-line-height: 1.4;
   --titlebar-h: 38px;
   --statusbar-h: 26px;
   --activity-w: 52px;
+  /* Control scale (DESIGN_SYSTEM §5.6) — Toggle / dense chrome */
+  --ctl-20: 20px;
+  --ctl-24: 24px;
+  --ctl-28: 28px;
+  --ctl-32: 32px;
+  --ctl-40: 40px;
+  --z-dropdown: 100;
+}
+
+[data-theme="light"] {
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 8px 24px rgba(0, 0, 0, 0.06);
+  --shadow-lg: 0 2px 6px rgba(0, 0, 0, 0.06), 0 30px 70px rgba(0, 0, 0, 0.14);
 }
 
 @theme inline {
@@ -105,10 +165,16 @@ body {
   background: var(--bg);
   color: var(--text);
   font-family: var(--font-ui);
-  font-size: 13px;
-  line-height: 1.45;
+  font-size: var(--ui-font-size);
+  line-height: var(--body-line);
   -webkit-font-smoothing: antialiased;
   user-select: none;
+}
+
+/* Agent chat panel: size independent of the rest of the shell. */
+.agent-panel {
+  font-size: var(--chat-font-size);
+  line-height: var(--body-line);
 }
 
 input,
@@ -120,8 +186,8 @@ button {
 }
 
 ::selection {
-  background: var(--text);
-  color: var(--bg);
+  background: var(--selection-bg);
+  color: var(--selection-fg);
 }
 
 .selectable {
@@ -130,9 +196,17 @@ button {
 
 .heading {
   font-family: var(--font-head);
-  font-style: italic;
+  font-style: normal;
   font-weight: 700;
   letter-spacing: -0.01em;
+}
+
+/* Playfair was the original display face; keep italic headings when the user picks it. */
+[data-ui-font="playfair"] .heading,
+[data-ui-font="playfair"] .md h1,
+[data-ui-font="playfair"] .md h2,
+[data-ui-font="playfair"] .md h3 {
+  font-style: italic;
 }
 
 .smallcaps {
@@ -174,24 +248,28 @@ button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
-  height: 34px;
-  padding: 0 16px;
+  gap: var(--control-gap);
+  height: var(--control-h);
+  padding: 0 var(--control-px);
   border-radius: 999px;
-  border: 1.5px solid var(--text);
+  border: var(--stroke-strong) solid var(--text);
   background: transparent;
   color: var(--text);
   font-weight: 600;
   font-size: 12px;
+  line-height: 1;
   letter-spacing: 0.06em;
   text-transform: uppercase;
+  white-space: nowrap;
   cursor: pointer;
   transition:
-    transform 0.08s ease,
-    background 0.15s ease;
+    transform var(--motion-fast) ease,
+    background var(--motion-hover) ease,
+    border-color var(--motion-hover) ease,
+    opacity var(--motion-hover) ease;
 }
 .btn:hover {
-  background: var(--surface-2);
+  background: var(--hover-fill);
 }
 .btn:active {
   transform: scale(0.98);
@@ -210,9 +288,9 @@ button {
   opacity: 0.88;
 }
 .btn-sm {
-  height: 26px;
-  padding: 0 11px;
-  font-size: 10.5px;
+  height: var(--control-h-sm);
+  padding: 0 var(--control-px-sm);
+  font-size: 11px;
 }
 .btn-ghost {
   border-color: transparent;
@@ -226,24 +304,53 @@ button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 28px;
-  height: 28px;
+  width: var(--ctl-28);
+  height: var(--ctl-28);
   border-radius: var(--r-sm);
   border: none;
   background: transparent;
   color: var(--text-dim);
   cursor: pointer;
+  transition:
+    background var(--motion-hover) ease,
+    color var(--motion-hover) ease;
 }
 .iconbtn:hover {
-  background: var(--surface-2);
+  background: var(--hover-fill);
   color: var(--text);
 }
 
+/* Title-bar actions stay dense so Close is not hit by accident next to Maximize. */
+.titlebar-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--ctl-28);
+  height: var(--ctl-28);
+  border: none;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+  transition:
+    background var(--motion-hover) ease,
+    color var(--motion-hover) ease;
+}
+.titlebar-btn:hover {
+  background: var(--hover-fill);
+  color: var(--text);
+}
+.titlebar-btn--close:hover {
+  background: var(--err);
+  color: #fff;
+}
+
 .round-btn {
-  width: 40px;
-  height: 40px;
+  width: calc(var(--control-h) + 4px);
+  height: calc(var(--control-h) + 4px);
   border-radius: 999px;
-  border: 1.5px solid var(--text);
+  border: var(--stroke-strong) solid var(--text);
   background: var(--surface);
   display: inline-flex;
   align-items: center;
@@ -261,44 +368,484 @@ button {
   box-shadow: var(--shadow);
 }
 
-/* Category tiles: filled = selected, outlined = unselected (from the Categories screen). */
-.tile {
-  border-radius: var(--r-md);
-  border: 1.5px solid var(--border-strong);
+/* Prefer these over hardcoded border-[1.5px] so chrome presets control stroke. */
+.border-stroke {
+  border-width: var(--stroke);
+}
+.border-stroke-strong {
+  border-width: var(--stroke-strong);
+}
+
+/* Settings section tabs: compact pills, single scrollable row. */
+.settings-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: var(--ctl-32);
+  padding: 0 var(--space-3);
+  border-radius: 999px;
+  border: var(--stroke) solid var(--border-strong);
   background: var(--surface);
   color: var(--text);
-  padding: 14px;
-  min-height: 74px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: 0.01em;
+  text-transform: none;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition:
+    background var(--motion-hover) ease,
+    border-color var(--motion-hover) ease,
+    color var(--motion-hover) ease;
+}
+.settings-tab:hover {
+  border-color: var(--text);
+  background: var(--hover-fill);
+}
+.settings-tab.on {
+  background: var(--accent);
+  color: var(--accent-ink);
+  border-color: var(--accent);
+}
+.settings-tab.on:hover {
+  background: var(--accent);
+}
+
+/* Large category cards (welcome-style surfaces) — not for short nav labels. */
+.tile {
+  border-radius: var(--r-md);
+  border: var(--stroke-strong) solid var(--border-strong);
+  background: var(--surface);
+  color: var(--text);
+  padding: var(--space-3) var(--space-4);
+  min-height: calc(var(--control-h) * 2);
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
+  align-items: flex-start;
   text-align: left;
   font-size: 10.5px;
-  letter-spacing: 0.12em;
+  line-height: var(--label-line);
+  letter-spacing: 0.1em;
   text-transform: uppercase;
   font-weight: 700;
+  white-space: normal;
   cursor: pointer;
-  transition: background 0.15s ease;
+  transition:
+    background var(--motion-hover) ease,
+    border-color var(--motion-hover) ease;
 }
 .tile:hover {
   border-color: var(--text);
+  background: var(--hover-fill);
 }
 .tile.on {
   background: var(--accent);
   color: var(--accent-ink);
   border-color: var(--accent);
 }
+.tile.on:hover {
+  background: var(--accent);
+}
 
 .input {
   width: 100%;
+  min-height: var(--ctl-32);
   background: var(--surface-2);
-  border: 1px solid var(--border);
+  border: var(--stroke) solid var(--border);
   border-radius: var(--r-sm);
-  padding: 7px 10px;
+  padding: var(--space-2) var(--space-3);
+  line-height: var(--label-line);
   outline: none;
+  transition: border-color var(--motion-hover) ease;
 }
 .input:focus {
   border-color: var(--text-dim);
+}
+.input--compact {
+  min-height: var(--ctl-32);
+  height: var(--ctl-32);
+  padding-block: 0;
+  box-sizing: border-box;
+}
+
+/* Settings layout rhythm — Section / Row components use these. */
+.settings-section {
+  margin-bottom: var(--section-gap);
+}
+.settings-section__title {
+  margin: 0;
+  font-size: 22px;
+  line-height: var(--label-line);
+}
+.settings-section__hint {
+  margin: var(--hint-gap) 0 0;
+  max-width: 640px;
+  font-size: 12.5px;
+  line-height: var(--label-line);
+  color: var(--text-dim);
+}
+.settings-section__body {
+  margin-top: var(--section-body-gap);
+  display: flex;
+  flex-direction: column;
+  gap: var(--row-gap);
+}
+.settings-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-5);
+  padding-block: var(--space-3);
+  border-bottom: 1px solid var(--border);
+  min-height: calc(var(--ctl-32) + var(--space-3) * 2);
+}
+.settings-row:last-child {
+  border-bottom: none;
+}
+.settings-row__label {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.settings-row__title {
+  display: block;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: var(--label-line);
+}
+.settings-row__hint {
+  margin-top: var(--hint-gap);
+  font-size: 12px;
+  line-height: var(--label-line);
+  color: var(--text-dim);
+}
+.settings-row__control {
+  display: flex;
+  flex: 0 1 auto;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  min-width: min(180px, 100%);
+  max-width: 100%;
+}
+.settings-nav {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: var(--space-2);
+  margin-top: var(--space-5);
+  overflow-x: auto;
+  padding-bottom: var(--space-1);
+  scrollbar-width: thin;
+}
+.settings-page {
+  container-type: inline-size;
+  container-name: settings;
+  margin-inline: auto;
+  max-width: 920px;
+  padding-inline: var(--page-px);
+  width: 100%;
+  box-sizing: border-box;
+}
+.settings-page--header {
+  padding-block: var(--page-py) var(--space-4);
+}
+.settings-page--body {
+  padding-block: var(--page-py);
+}
+
+/* LY-10: label above control when the settings column is narrow.
+   Threshold is above 360 so web preview panes and half-width embeds keep controls on-screen. */
+@container settings (max-width: 640px) {
+  .settings-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--space-1);
+    padding-block: var(--space-2);
+    min-height: 0;
+  }
+  .settings-row__control {
+    justify-content: flex-start;
+    min-width: 0;
+    width: 100%;
+  }
+  .settings-select,
+  .settings-select__trigger,
+  .input--compact,
+  .seg {
+    width: 100% !important;
+    max-width: 100%;
+  }
+  .settings-page {
+    --page-px: var(--space-4);
+  }
+  .settings-section__title {
+    font-size: 18px;
+  }
+}
+
+/* Toggle — track --ctl-20 × 1.8, knob fills track minus padding (DESIGN_SYSTEM §9) */
+.settings-toggle {
+  position: relative;
+  flex-shrink: 0;
+  width: calc(var(--ctl-20) * 1.8);
+  height: var(--ctl-20);
+  border-radius: 999px;
+  border: var(--stroke-strong) solid var(--border-strong);
+  background: transparent;
+  padding: 0;
+  cursor: pointer;
+  transition:
+    background var(--motion-hover) ease,
+    border-color var(--motion-hover) ease;
+}
+.settings-toggle:focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: 2px;
+}
+.settings-toggle--on {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+.settings-toggle__knob {
+  position: absolute;
+  top: 50%;
+  left: 2px;
+  width: calc(var(--ctl-20) - 4px);
+  height: calc(var(--ctl-20) - 4px);
+  border-radius: 999px;
+  background: var(--text-dim);
+  transform: translateY(-50%);
+  transition: left var(--motion-hover) ease, background var(--motion-hover) ease;
+}
+.settings-toggle--on .settings-toggle__knob {
+  left: calc(100% - (var(--ctl-20) - 4px) - 2px);
+  background: var(--accent-ink);
+}
+
+/* Themed select menu */
+.settings-select {
+  position: relative;
+  display: inline-block;
+  min-width: 0;
+  vertical-align: middle;
+}
+.settings-select__trigger {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  height: var(--ctl-32);
+  padding: 0 var(--space-3);
+  background: var(--surface-2);
+  border: var(--stroke) solid var(--border);
+  border-radius: var(--r-sm);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1;
+  text-align: start;
+  cursor: pointer;
+  transition: border-color var(--motion-hover) ease;
+}
+.settings-select__trigger:hover {
+  border-color: var(--border-strong);
+}
+.settings-select__trigger:focus-visible {
+  outline: none;
+  border-color: var(--text);
+}
+.settings-select__value {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.settings-select__chevron {
+  flex-shrink: 0;
+  color: var(--text-dim);
+  transform: rotate(90deg);
+  transition: transform var(--motion-fast) ease;
+}
+.settings-select__chevron--open {
+  transform: rotate(-90deg);
+}
+.settings-select__menu {
+  position: absolute;
+  z-index: var(--z-dropdown);
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  min-width: 100%;
+  max-height: min(280px, 50vh);
+  overflow-y: auto;
+  margin: 0;
+  padding: var(--space-1) 0;
+  list-style: none;
+  background: var(--surface);
+  border-radius: var(--r-sm);
+  box-shadow: var(--shadow-lg);
+}
+.settings-select__option {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  min-height: var(--ctl-28);
+  padding: 0 var(--space-3);
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  text-align: start;
+  cursor: pointer;
+}
+.settings-select__option:hover {
+  background: var(--hover-fill);
+}
+.settings-select__option--on {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+.settings-select__option--on:hover {
+  background: var(--accent);
+}
+.settings-select__option-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.settings-lines {
+  width: min(360px, 100%);
+  height: 96px;
+  resize: vertical;
+  font-size: 11.5px;
+  flex-shrink: 0;
+}
+.settings-range {
+  width: min(160px, 100%);
+  accent-color: var(--text);
+}
+
+/* Bottom panel — VS Code–like dense tab strip + flush terminal */
+.panel-bottom__tabs {
+  background: var(--bg);
+}
+.panel-bottom__tab {
+  height: var(--ctl-28);
+  padding: 0 var(--space-3);
+  border-radius: 999px;
+  border: none;
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+.panel-bottom__tab:hover {
+  color: var(--text);
+  background: var(--hover-fill);
+}
+.panel-bottom__tab--on {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+.panel-bottom__tab--on:hover {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+.panel-bottom__shell {
+  display: inline-flex;
+  align-items: center;
+  max-width: 180px;
+  height: var(--ctl-24);
+  border-radius: var(--r-sm);
+  border: var(--stroke) solid transparent;
+  color: var(--text-dim);
+}
+.panel-bottom__shell--on {
+  border-color: var(--border-strong);
+  color: var(--text);
+  background: var(--surface-2);
+}
+.panel-bottom__shell-label {
+  min-width: 0;
+  height: 100%;
+  padding: 0 var(--space-2);
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+.panel-bottom__shell-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--ctl-20);
+  height: var(--ctl-20);
+  margin-right: 2px;
+  border: none;
+  border-radius: var(--r-xs, 4px);
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+  opacity: 0;
+}
+.panel-bottom__shell:hover .panel-bottom__shell-close,
+.panel-bottom__shell--on .panel-bottom__shell-close {
+  opacity: 1;
+}
+.panel-bottom__shell-close:hover {
+  background: var(--hover-fill);
+  color: var(--text);
+}
+/* No padding on the fit host — padding here makes FitAddon ↔ ResizeObserver oscillate and OOM. */
+.panel-bottom__xterm {
+  padding: 0;
+}
+.panel-bottom__xterm .xterm {
+  height: 100%;
+  padding: 4px 8px 2px;
+  box-sizing: border-box;
+}
+.panel-bottom__xterm .xterm-viewport {
+  overflow-y: auto !important;
+}
+
+html,
+body,
+#root {
+  min-width: 0;
+  height: 100%;
+}
+/* Electron enforces 1100×700. Web preview stays fluid; settings stack via @container (LY-10). */
+.app-shell {
+  min-width: 0;
+  height: 100%;
+  width: 100%;
+  overflow: hidden;
+}
+.card-pad {
+  padding: var(--card-py) var(--card-px);
+}
+.list-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding-block: var(--list-py);
+  border-bottom: 1px solid var(--border);
+}
+.list-row:last-child {
+  border-bottom: none;
 }
 
 .circles {
@@ -411,7 +958,8 @@ input:focus-visible {
 .md h2,
 .md h3 {
   font-family: var(--font-head);
-  font-style: italic;
+  font-style: normal;
+  font-weight: 700;
   margin: 10px 0 6px;
 }
 .md h1 {
@@ -436,7 +984,7 @@ input:focus-visible {
 }
 .md hr {
   border: none;
-  border-top: 1.5px solid var(--border-strong);
+  border-top: var(--stroke-strong) solid var(--border-strong);
   margin: 12px 0;
 }
 .md del {
@@ -462,8 +1010,8 @@ input:focus-visible {
   width: 14px;
   height: 14px;
   margin-top: 2px;
-  border: 1.5px solid var(--text);
-  border-radius: 4px;
+  border: var(--stroke-strong) solid var(--text);
+  border-radius: var(--r-sm);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -475,7 +1023,7 @@ input:focus-visible {
 .md-table {
   overflow-x: auto;
   margin: 6px 0 10px;
-  border: 1.5px solid var(--text);
+  border: var(--stroke-strong) solid var(--text);
   border-radius: var(--r-sm);
 }
 .md table {
@@ -504,13 +1052,13 @@ input:focus-visible {
   max-width: 100%;
   max-height: 320px;
   margin: 6px 0;
-  border: 1.5px solid var(--text);
+  border: var(--stroke-strong) solid var(--text);
   border-radius: var(--r-sm);
   background: #fff;
 }
 .md-code {
   margin: 6px 0 10px;
-  border: 1.5px solid var(--border-strong);
+  border: var(--stroke-strong) solid var(--border-strong);
   border-radius: var(--r-sm);
   overflow: hidden;
   background: var(--surface-2);
@@ -544,12 +1092,12 @@ input:focus-visible {
   font-size: 10.5px;
 }
 .md-btn:hover {
-  background: var(--surface-2);
+  background: var(--hover-fill);
   color: var(--text);
 }
 .md-seg {
   display: inline-flex;
-  border: 1.5px solid var(--text);
+  border: var(--stroke-strong) solid var(--text);
   border-radius: 999px;
   overflow: hidden;
 }
@@ -574,30 +1122,78 @@ input:focus-visible {
 }
 .seg {
   display: inline-flex;
-  border: 1.5px solid var(--text);
+  border: var(--stroke-strong) solid var(--text);
   border-radius: 999px;
   overflow: hidden;
 }
 .seg button {
-  height: 28px;
-  padding: 0 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: var(--ctl-28);
+  padding: 0 var(--space-3);
   border: none;
   background: transparent;
   color: var(--text);
   font-size: 11.5px;
   font-weight: 600;
+  line-height: 1;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
   cursor: pointer;
+  transition: background var(--motion-hover) ease, color var(--motion-hover) ease;
 }
 .seg button + button {
-  border-left: 1px solid var(--border);
+  border-left: var(--stroke) solid var(--border);
 }
 .seg button.on {
   background: var(--text);
   color: var(--bg);
 }
+.seg button:hover:not(.on) {
+  background: var(--hover-fill);
+}
+
+/* Choice chips — dense, aligned with settings controls (not touch-sized). */
+.choice {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: var(--ctl-32);
+  min-width: 72px;
+  padding: 0 var(--space-3);
+  border-radius: var(--r-sm);
+  border: var(--stroke-strong) solid var(--border-strong);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background var(--motion-hover) ease,
+    border-color var(--motion-hover) ease,
+    color var(--motion-hover) ease;
+}
+.choice:hover {
+  border-color: var(--text);
+  background: var(--hover-fill);
+}
+.choice.on {
+  background: var(--accent);
+  color: var(--accent-ink);
+  border-color: var(--accent);
+}
+.choice.on:hover {
+  background: var(--accent);
+}
 .team-md {
   font-size: 13px;
-  line-height: 1.55;
+  line-height: var(--body-line);
 }
 .md-frame {
   display: block;

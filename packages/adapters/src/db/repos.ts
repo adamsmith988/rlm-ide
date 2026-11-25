@@ -85,14 +85,33 @@ export class SqliteConversationRepo implements ConversationRepo {
     if (patch.assistantText !== undefined) (sets.push("assistant_text = ?"), vals.push(patch.assistantText));
     if (patch.status !== undefined) (sets.push("status = ?"), vals.push(patch.status));
     if (patch.meta !== undefined) (sets.push("meta = ?"), vals.push(JSON.stringify(patch.meta)));
-    if (patch.events !== undefined) (sets.push("events = ?"), vals.push(JSON.stringify(patch.events)));
+    if (patch.events !== undefined) {
+      const slim = slimEvents(Array.isArray(patch.events) ? patch.events : []);
+      const capped = slim.length > 200 ? slim.slice(-200) : slim;
+      let payload = JSON.stringify(capped);
+      // Never persist multi‑MB event blobs — they OOM the renderer on chat click.
+      if (payload.length > 200_000) payload = "[]";
+      sets.push("events = ?");
+      vals.push(payload);
+    }
     if (!sets.length) return;
     this.db.raw.prepare(`UPDATE turns SET ${sets.join(", ")} WHERE id = ?`).run(...vals, turnId);
   }
 
   async getTurnEvents(turnId: string): Promise<unknown[]> {
     const r = this.db.raw.prepare("SELECT events FROM turns WHERE id = ?").get(turnId) as Row | undefined;
-    return r ? (JSON.parse(String(r.events)) as unknown[]) : [];
+    if (!r) return [];
+    const raw = String(r.events);
+    // Multi-MB event JSON has crashed the Electron renderer (OOM → blank white window).
+    // Keep a hard ceiling even for callers that still need a replay (export / debug).
+    if (raw.length > 120_000) return [];
+    try {
+      const events = JSON.parse(raw) as unknown[];
+      if (!Array.isArray(events)) return [];
+      return slimEvents(events.length > 200 ? events.slice(-200) : events);
+    } catch {
+      return [];
+    }
   }
 
   async setFeedback(turnId: string, value: "up" | "down" | null): Promise<void> {
@@ -118,6 +137,25 @@ export class SqliteConversationRepo implements ConversationRepo {
     }
     return out.sort((a, b) => b.score - a.score).slice(0, limit).map(({ score: _s, ...rest }) => rest);
   }
+}
+
+/** Drop / truncate fields that balloon IPC + React (full-file edits, tool dumps, cell output). */
+function slimEvents(events: unknown[]): unknown[] {
+  const out: unknown[] = [];
+  for (const ev of events) {
+    if (!ev || typeof ev !== "object") continue;
+    const e = { ...(ev as Record<string, unknown>) };
+    if (typeof e.before === "string" && e.before.length > 400) e.before = `${e.before.slice(0, 400)}\n…`;
+    if (typeof e.after === "string" && e.after.length > 400) e.after = `${e.after.slice(0, 400)}\n…`;
+    if (typeof e.result === "string" && e.result.length > 800) e.result = `${e.result.slice(0, 800)}\n…`;
+    if (typeof e.text === "string" && e.text.length > 2_000 && e.type !== "text_delta" && e.type !== "thinking_delta") {
+      e.text = `${e.text.slice(0, 2_000)}\n…`;
+    }
+    if (typeof e.code === "string" && e.code.length > 1_500) e.code = `${e.code.slice(0, 1_500)}\n…`;
+    if (typeof e.preview === "string" && e.preview.length > 600) e.preview = `${e.preview.slice(0, 600)}\n…`;
+    out.push(e);
+  }
+  return out;
 }
 
 function toChat(r: Row): ChatSummary {

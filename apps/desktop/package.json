@@ -31,6 +31,7 @@
     "@fontsource/inter": "^5.3.0",
     "@fontsource/jetbrains-mono": "^5.3.0",
     "@fontsource/playfair-display": "^5.3.0",
+    "@fontsource/vazirmatn": "^5.2.5",
     "@rlm/adapters": "workspace:*",
     "@rlm/contracts": "workspace:*",
     "@rlm/core": "workspace:*",

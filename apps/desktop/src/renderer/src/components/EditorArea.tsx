@@ -1,7 +1,9 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { call, errText } from "../api";
+import { resolvedTheme } from "@rlm/contracts";
+import { codeFontCss, systemPrefersDark } from "../appearance";
 import { languageFor, monaco } from "../monaco";
-import { pendingLine, useApp, type Tab } from "../store";
+import { pendingLine, useApp, type EditorGroup, type Tab } from "../store";
 import { IClose, IGlobe } from "../ui/icons";
 import { Circles } from "../ui/LineArt";
 import { useTeam } from "./team/teamStore";
@@ -31,30 +33,72 @@ monaco.editor.onDidChangeMarkers(() => {
   });
 });
 
+function ISplit({ size = 14, className }: { size?: number; className?: string }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden>
+      <rect x="3.5" y="4.5" width="17" height="15" rx="2" />
+      <path d="M12 4.5v15" />
+    </svg>
+  );
+}
+
 export function EditorArea() {
-  const { tabs, activeTab, set, closeTab } = useApp();
-  const tab = tabs.find((t) => t.id === activeTab);
+  const split = useApp((s) => s.split);
+  const tabs = useApp((s) => s.tabs);
 
   useEffect(() => {
     const open = new Set(tabs.filter((t) => t.kind === "file").map((t) => t.path));
     for (const [p, m] of models) if (!open.has(p)) (m.dispose(), models.delete(p));
   }, [tabs]);
 
+  if (!split) {
+    return (
+      <div className="flex h-full min-w-0 flex-col bg-bg">
+        <EditorPane group="primary" />
+      </div>
+    );
+  }
+
   return (
-    <div className="flex h-full flex-col bg-bg">
-      {tabs.length > 0 && (
+    <div className="flex h-full min-w-0 bg-bg">
+      <div className="flex min-w-0 flex-1 flex-col">
+        <EditorPane group="primary" />
+      </div>
+      <div className="w-px shrink-0 bg-line" />
+      <div className="flex min-w-0 flex-1 flex-col">
+        <EditorPane group="secondary" />
+      </div>
+    </div>
+  );
+}
+
+function EditorPane({ group }: { group: EditorGroup }) {
+  const { tabs, activeTab, activeSecondary, split, closeTab, focusTab, toggleSplit, moveTabToGroup } = useApp();
+  const paneTabs = split ? tabs.filter((t) => (t.group ?? "primary") === group) : tabs;
+  const activeId = split ? (group === "secondary" ? activeSecondary : activeTab) : activeTab;
+  const tab = paneTabs.find((t) => t.id === activeId) ?? null;
+  const showSplitBtn = group === "primary" || !split;
+
+  return (
+    <div className="flex h-full min-w-0 flex-col">
+      {(paneTabs.length > 0 || showSplitBtn) && (
         <div className="flex h-[36px] shrink-0 items-end gap-0.5 overflow-x-auto border-b border-line bg-bg px-2">
-          {tabs.map((t) => {
-            const on = t.id === activeTab;
+          {paneTabs.map((t) => {
+            const on = t.id === activeId;
             const dirty = t.content !== t.saved;
             return (
               <div
                 key={t.id}
                 className="group flex h-[30px] max-w-[220px] shrink-0 cursor-pointer items-center gap-2 rounded-t-[10px] px-3 text-[12.5px]"
                 style={{ background: on ? "var(--surface)" : "transparent", color: on ? "var(--text)" : "var(--text-dim)", boxShadow: on ? "inset 0 1px 0 var(--border), 1px 0 0 var(--border), -1px 0 0 var(--border)" : undefined }}
-                onClick={() => set({ activeTab: t.id })}
+                onClick={() => focusTab(t.id)}
                 onMouseDown={(e) => e.button === 1 && closeTab(t.id)}
-                title={t.path}
+                onContextMenu={(e) => {
+                  if (!split) return;
+                  e.preventDefault();
+                  moveTabToGroup(t.id, group === "primary" ? "secondary" : "primary");
+                }}
+                title={split ? `${t.path} (right-click to move)` : t.path}
               >
                 <span className={`truncate ${t.kind === "diff" ? "italic" : ""}`}>{t.title}</span>
                 <button
@@ -84,8 +128,14 @@ export function EditorArea() {
               <IGlobe size={12} /> Preview
             </button>
           )}
+          {showSplitBtn && (
+            <button className="iconbtn mb-[4px] shrink-0" title={split ? "Close editor split" : "Split editor"} onClick={() => toggleSplit()}>
+              <ISplit size={14} />
+            </button>
+          )}
         </div>
       )}
+      <Breadcrumbs tab={tab} />
       <div className="relative min-h-0 flex-1">
         {!tab && <EmptyEditor />}
         {tab?.kind === "file" && (tab.binary ? <div className="p-6 text-dim">Binary file — not shown.</div> : <CodeEditor tab={tab} />)}
@@ -95,13 +145,42 @@ export function EditorArea() {
   );
 }
 
+function Breadcrumbs({ tab }: { tab: Tab | null }) {
+  const enabled = useApp((s) => s.settings?.editor.breadcrumbs ?? true);
+  const toast = useApp((s) => s.toast);
+  if (!enabled || !tab || (tab.kind !== "file" && tab.kind !== "diff")) return null;
+  const parts = tab.path.split(/[/\\]/).filter(Boolean);
+  if (!parts.length) return null;
+  return (
+    <div className="flex h-[26px] shrink-0 items-center gap-1 overflow-x-auto border-b border-line px-3 text-[11.5px] text-dim">
+      {parts.map((part, i) => {
+        const folder = parts.slice(0, i + 1).join("/");
+        const last = i === parts.length - 1;
+        return (
+          <span key={`${folder}-${i}`} className="flex shrink-0 items-center gap-1">
+            {i > 0 && <span className="text-faint">/</span>}
+            <button
+              type="button"
+              className={`truncate hover:text-ink ${last ? "text-ink" : ""}`}
+              title={folder}
+              onClick={() => toast(last ? tab.path : folder)}
+            >
+              {part}
+            </button>
+          </span>
+        );
+      })}
+    </div>
+  );
+}
+
 function EmptyEditor() {
   const keys: Array<[string, string]> = [
-    ["Quick open", "Ctrl P"],
-    ["Commands", "Ctrl Shift P"],
-    ["Ask the agent", "Ctrl L"],
-    ["New chat", "Ctrl Shift N"],
-    ["Toggle terminal", "Ctrl J"],
+    ["Quick open", "Ctrl+P"],
+    ["Commands", "Ctrl+Shift+P"],
+    ["Ask the agent", "Ctrl+L"],
+    ["New chat", "Ctrl+Shift+N"],
+    ["Toggle terminal", "Ctrl+J"],
   ];
   return (
     <div className="relative flex h-full items-center justify-center overflow-hidden">
@@ -122,33 +201,89 @@ function EmptyEditor() {
   );
 }
 
-function editorOptions(fontSize: number): monaco.editor.IStandaloneEditorConstructionOptions {
+function editorOptions(s: {
+  fontSize: number;
+  fontFamily: string;
+  lineHeight: number;
+  minimap: boolean;
+  wordWrap: boolean;
+  tabSize: 2 | 4 | 8;
+  insertSpaces: boolean;
+  detectIndentation: boolean;
+  stickyScroll: boolean;
+  cursorStyle: "line" | "block" | "underline";
+  cursorBlinking: "solid" | "blink" | "smooth";
+  lineNumbers: "on" | "off" | "relative";
+  renderWhitespace: "none" | "boundary" | "all";
+}): monaco.editor.IStandaloneEditorConstructionOptions {
   return {
-    fontFamily: "JetBrains Mono, ui-monospace, monospace",
-    fontSize,
-    lineHeight: Math.round(fontSize * 1.6),
-    minimap: { enabled: false },
+    fontFamily: s.fontFamily,
+    fontSize: s.fontSize,
+    lineHeight: Math.round(s.fontSize * s.lineHeight),
+    minimap: { enabled: s.minimap },
+    wordWrap: s.wordWrap ? "on" : "off",
     scrollBeyondLastLine: false,
     smoothScrolling: true,
     renderLineHighlight: "line",
     padding: { top: 12 },
     automaticLayout: true,
-    tabSize: 2,
+    tabSize: s.tabSize,
+    insertSpaces: s.insertSpaces,
+    detectIndentation: s.detectIndentation,
     bracketPairColorization: { enabled: false },
     guides: { indentation: true },
-    stickyScroll: { enabled: false },
+    stickyScroll: { enabled: s.stickyScroll },
+    cursorStyle: s.cursorStyle,
+    cursorBlinking: s.cursorBlinking,
+    lineNumbers: s.lineNumbers,
+    renderWhitespace: s.renderWhitespace,
     fixedOverflowWidgets: true,
   };
+}
+
+function useEditorChrome() {
+  const settings = useApp((s) => s.settings);
+  const fontSize = settings?.fontSize ?? 13;
+  const a = settings?.appearance;
+  const e = settings?.editor;
+  const theme = settings ? resolvedTheme(settings, systemPrefersDark()) : "dark";
+  return useMemo(
+    () => ({
+      theme,
+      opts: {
+        fontSize,
+        fontFamily: a ? codeFontCss(a) : '"JetBrains Mono", ui-monospace, monospace',
+        lineHeight: a?.editorLineHeight ?? 1.6,
+        minimap: a?.editorMinimap ?? false,
+        wordWrap: a?.editorWordWrap ?? false,
+        tabSize: e?.tabSize ?? 2,
+        insertSpaces: e?.insertSpaces ?? true,
+        detectIndentation: e?.detectIndentation ?? true,
+        stickyScroll: e?.stickyScroll ?? false,
+        cursorStyle: e?.cursorStyle ?? "line",
+        cursorBlinking: e?.cursorBlinking ?? "blink",
+        lineNumbers: e?.lineNumbers ?? "on",
+        renderWhitespace: e?.renderWhitespace ?? "none",
+      },
+      diff: {
+        sideBySide: a?.diffSideBySide ?? true,
+        ignoreTrimWhitespace: a?.diffIgnoreTrimWhitespace ?? false,
+        wordWrap: a?.diffWordWrap ?? false,
+      },
+    }),
+    [theme, fontSize, a, e],
+  );
 }
 
 function CodeEditor({ tab }: { tab: Tab }) {
   const el = useRef<HTMLDivElement>(null);
   const ed = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
-  const theme = useApp((s) => s.settings?.theme ?? "dark");
-  const fontSize = useApp((s) => s.settings?.fontSize ?? 13);
+  const tabId = useRef(tab.id);
+  tabId.current = tab.id;
+  const { theme, opts } = useEditorChrome();
 
   useEffect(() => {
-    const editor = monaco.editor.create(el.current!, { ...editorOptions(fontSize), theme: theme === "dark" ? "rlm-dark" : "rlm-light" });
+    const editor = monaco.editor.create(el.current!, { ...editorOptions(opts), theme: theme === "dark" ? "rlm-dark" : "rlm-light" });
     ed.current = editor;
     const subs = [
       editor.onDidChangeModelContent(() => {
@@ -179,8 +314,7 @@ function CodeEditor({ tab }: { tab: Tab }) {
       }),
     ];
     editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => {
-      const st = useApp.getState();
-      if (st.activeTab) void st.saveTab(st.activeTab);
+      void useApp.getState().saveTab(tabId.current);
     });
     return () => {
       subs.forEach((s) => s.dispose());
@@ -192,8 +326,8 @@ function CodeEditor({ tab }: { tab: Tab }) {
     monaco.editor.setTheme(theme === "dark" ? "rlm-dark" : "rlm-light");
   }, [theme]);
   useEffect(() => {
-    ed.current?.updateOptions({ fontSize, lineHeight: Math.round(fontSize * 1.6) });
-  }, [fontSize]);
+    ed.current?.updateOptions(editorOptions(opts));
+  }, [opts]);
 
   useEffect(() => {
     const editor = ed.current;
@@ -214,15 +348,15 @@ function CodeEditor({ tab }: { tab: Tab }) {
 
 function DiffView({ tab }: { tab: Tab }) {
   const el = useRef<HTMLDivElement>(null);
-  const theme = useApp((s) => s.settings?.theme ?? "dark");
-  const fontSize = useApp((s) => s.settings?.fontSize ?? 13);
+  const { theme, opts, diff } = useEditorChrome();
   const { closeTab, toast, set, treeVersion } = useApp();
 
   useEffect(() => {
     const d = monaco.editor.createDiffEditor(el.current!, {
-      ...editorOptions(fontSize),
+      ...editorOptions({ ...opts, wordWrap: diff.wordWrap || opts.wordWrap }),
       readOnly: true,
-      renderSideBySide: true,
+      renderSideBySide: diff.sideBySide,
+      ignoreTrimWhitespace: diff.ignoreTrimWhitespace,
       theme: theme === "dark" ? "rlm-dark" : "rlm-light",
       originalEditable: false,
     });
@@ -235,7 +369,7 @@ function DiffView({ tab }: { tab: Tab }) {
       original.dispose();
       modified.dispose();
     };
-  }, [tab.id, tab.diff?.before, tab.diff?.after, theme, fontSize]);
+  }, [tab.id, tab.diff?.before, tab.diff?.after, theme, opts, diff]);
 
   const resolve = async (accept: boolean) => {
     try {

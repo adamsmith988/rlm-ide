@@ -73,7 +73,7 @@ export const BlockView = memo(function BlockView({ block, running, last }: { blo
       return <Edit b={block} />;
     case "error":
       return (
-        <div className="selectable rounded-[10px] border px-3 py-2 text-[12.5px]" style={{ borderColor: "var(--err)", color: "var(--err)" }}>
+        <div className="selectable rounded-sm border border-stroke px-3 py-2 text-[12.5px]" style={{ borderColor: "var(--err)", color: "var(--err)" }}>
           {block.text}
         </div>
       );
@@ -83,7 +83,7 @@ export const BlockView = memo(function BlockView({ block, running, last }: { blo
 function Disclosure({ label, icon, right, children, defaultOpen = false, tone }: { label: React.ReactNode; icon?: React.ReactNode; right?: React.ReactNode; children: React.ReactNode; defaultOpen?: boolean; tone?: "err" | "ok" }) {
   const [open, setOpen] = useState(defaultOpen);
   return (
-    <div className="overflow-hidden rounded-[12px] border border-line bg-surface">
+    <div className="overflow-hidden rounded-md border border-stroke border-line bg-surface">
       <div className="flex w-full items-center gap-2 px-3 py-[7px] text-left text-[12px]">
         <button className="flex min-w-0 flex-1 items-center gap-2 text-left" onClick={() => setOpen(!open)}>
           <IChevron size={12} className="shrink-0 text-faint" style={{ transform: open ? "rotate(90deg)" : undefined, transition: "transform .12s" }} />
@@ -226,7 +226,7 @@ function Approval({ b }: { b: Extract<Block, { kind: "approval" }> }) {
     }
   };
   return (
-    <div className="rounded-[14px] border-[1.5px] p-3" style={{ borderColor: closed ? "var(--border)" : "var(--text)" }} data-testid="approval">
+    <div className="rounded-md border border-stroke-strong p-3" style={{ borderColor: closed ? "var(--border)" : "var(--text)" }} data-testid="approval">
       <div className="flex items-center gap-2">
         <span className="smallcaps" style={{ color: "var(--text)" }}>
           Approval
@@ -234,7 +234,7 @@ function Approval({ b }: { b: Extract<Block, { kind: "approval" }> }) {
         <span className="font-semibold">{b.call.toolId}</span>
         <span className="mono truncate text-[11px] text-dim">{argSummary(b.call.args).slice(0, 80)}</span>
       </div>
-      {b.preview && <pre className="selectable mono mt-2 max-h-[260px] overflow-auto rounded-[8px] bg-surface-2 px-3 py-2 text-[11px] leading-[1.5]">{colorDiff(b.preview)}</pre>}
+      {b.preview && <pre className="selectable mono mt-2 max-h-[260px] overflow-auto rounded-sm bg-surface-2 px-3 py-2 text-[11px] leading-[1.5]">{colorDiff(b.preview)}</pre>}
       <div className="mt-3 flex flex-wrap gap-2">
         <button className="btn btn-primary btn-sm" disabled={busy || closed} onClick={() => void answer(true)}>
           Allow once
@@ -360,7 +360,7 @@ function Edit({ b }: { b: Extract<Block, { kind: "edit" }> }) {
   const openDiff = useApp((s) => s.openDiff);
   const added = b.after.split("\n").length - (b.before ? b.before.split("\n").length : 0);
   return (
-    <div className="flex items-center gap-2 rounded-[12px] border border-line bg-surface px-3 py-[7px] text-[12px]">
+    <div className="flex items-center gap-2 rounded-md border border-stroke border-line bg-surface px-3 py-[7px] text-[12px]">
       <IEdit size={13} className="text-dim" />
       <span className="mono truncate">{b.path}</span>
       <span className="text-[11px] text-faint">{b.before ? `${added >= 0 ? "+" : ""}${added} lines` : "new file"}</span>

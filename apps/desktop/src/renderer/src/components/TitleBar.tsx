@@ -24,37 +24,37 @@ export function TitleBar() {
           </button>
         )}
       </div>
-      <div className="nodrag flex items-center gap-0.5">
-        <button className="iconbtn" title="Open folder (Ctrl+O)" data-testid="open-folder" onClick={() => void pickFolder()}>
+      <div className="nodrag flex shrink-0 items-center gap-0.5">
+        <button type="button" className="titlebar-btn" title="Open folder (Ctrl+O)" aria-label="Open folder" data-testid="open-folder" onClick={() => void pickFolder()}>
           <IFolder size={15} />
         </button>
-        <button className="iconbtn" title="New window" data-testid="new-window" onClick={() => void newWindow()}>
+        <button type="button" className="titlebar-btn" title="New window" aria-label="New window" data-testid="new-window" onClick={() => void newWindow()}>
           <IExternal size={14} />
         </button>
         {workspace && (
           <>
-            <button className="iconbtn" title="Toggle sidebar (Ctrl+B)" style={{ color: sidebar ? "var(--text)" : undefined }} onClick={() => set({ sidebar: !sidebar })}>
+            <button type="button" className="titlebar-btn" title="Toggle sidebar (Ctrl+B)" aria-label="Toggle sidebar" aria-pressed={sidebar} style={{ color: sidebar ? "var(--text)" : undefined }} onClick={() => set({ sidebar: !sidebar })}>
               <ISidebar />
             </button>
-            <button className="iconbtn" title="Toggle panel (Ctrl+J)" style={{ color: bottom ? "var(--text)" : undefined }} onClick={() => set({ bottom: !bottom })}>
+            <button type="button" className="titlebar-btn" title="Toggle panel (Ctrl+J)" aria-label="Toggle panel" aria-pressed={bottom} style={{ color: bottom ? "var(--text)" : undefined }} onClick={() => set({ bottom: !bottom })}>
               <IPanel />
             </button>
-            <button className="iconbtn" title="Toggle browser" data-testid="toggle-browser" style={{ color: browser ? "var(--text)" : undefined }} onClick={() => set({ browser: !browser })}>
+            <button type="button" className="titlebar-btn" title="Toggle browser" aria-label="Toggle browser" aria-pressed={browser} data-testid="toggle-browser" style={{ color: browser ? "var(--text)" : undefined }} onClick={() => set({ browser: !browser })}>
               <IGlobe size={15} />
             </button>
-            <button className="iconbtn" title="Toggle agent (Ctrl+L)" style={{ color: agent ? "var(--text)" : undefined }} onClick={() => set({ agent: !agent })}>
+            <button type="button" className="titlebar-btn" title="Toggle agent (Ctrl+L)" aria-label="Toggle agent" aria-pressed={agent} style={{ color: agent ? "var(--text)" : undefined }} onClick={() => set({ agent: !agent })}>
               <IAgent />
             </button>
-            <div className="mx-2 h-4 w-px bg-line" />
+            <div className="mx-1.5 h-4 w-px bg-line" />
           </>
         )}
-        <button className="iconbtn" title="Minimize" onClick={() => api.window.minimize()}>
+        <button type="button" className="titlebar-btn" title="Minimize" aria-label="Minimize" onClick={() => api.window.minimize()}>
           <IMin size={14} />
         </button>
-        <button className="iconbtn" title="Maximize" onClick={() => api.window.maximize()}>
+        <button type="button" className="titlebar-btn" title="Maximize" aria-label="Maximize" onClick={() => api.window.maximize()}>
           <IMax size={13} />
         </button>
-        <button className="iconbtn hover:!bg-err hover:!text-white" title="Close" onClick={() => api.window.close()}>
+        <button type="button" className="titlebar-btn titlebar-btn--close" title="Close" aria-label="Close window" onClick={() => api.window.close()}>
           <IClose size={14} />
         </button>
       </div>

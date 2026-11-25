@@ -128,9 +128,55 @@ export const ToolSettings = z.object({
   workspaceAllow: z.array(z.string()).default([]),
   shellAllowPatterns: z.array(z.string()).default(["^git (status|diff|log)", "^ls\\b", "^pnpm (test|run|build|install)", "^npm (test|run|install)"]),
   shellDenyPatterns: z.array(z.string()).default(["rm -rf /", ":\\(\\)\\{", "mkfs", "dd if="]),
+  /** @deprecated Prefer `applyEdits`. Kept for older settings.json files. */
   autoApplyEdits: z.boolean().default(false),
+  /** How agent file writes land: ask (approval), show a diff first, or write immediately. */
+  applyEdits: z.enum(["ask", "diff", "auto"]).catch("ask").default("ask"),
   actionCheck: z.boolean().default(false),
   shellTimeoutSec: z.number().int().min(1).default(300),
+  /** Implicit context sent with each turn. Defaults keep today's behaviour. */
+  contextSelection: z.boolean().default(true),
+  contextActiveFile: z.boolean().default(true),
+  contextProblems: z.boolean().default(true),
+});
+
+/** Closed-catalog editor options (Monaco). */
+export const EditorSettings = z.object({
+  tabSize: z.union([z.literal(2), z.literal(4), z.literal(8)]).catch(2).default(2),
+  insertSpaces: z.boolean().default(true),
+  detectIndentation: z.boolean().default(true),
+  stickyScroll: z.boolean().default(false),
+  cursorStyle: z.enum(["line", "block", "underline"]).catch("line").default("line"),
+  cursorBlinking: z.enum(["solid", "blink", "smooth"]).catch("blink").default("blink"),
+  lineNumbers: z.enum(["on", "off", "relative"]).catch("on").default("on"),
+  renderWhitespace: z.enum(["none", "boundary", "all"]).catch("none").default("none"),
+  /** Window zoom percent; separate from font size catalog steps. */
+  windowZoom: z.union([z.literal(80), z.literal(90), z.literal(100), z.literal(110), z.literal(125), z.literal(150)]).catch(100).default(100),
+  breadcrumbs: z.boolean().default(true),
+  openEditors: z.boolean().default(true),
+});
+
+/** File save behaviour. */
+export const FilesSettings = z.object({
+  autoSave: z.enum(["off", "afterDelay", "onFocusChange", "onWindowChange"]).catch("off").default("off"),
+  autoSaveDelayMs: z.union([z.literal(500), z.literal(1000), z.literal(2000)]).catch(1000).default(1000),
+});
+
+/** Workspace search options. */
+export const SearchSettings = z.object({
+  caseSensitive: z.boolean().default(false),
+  wholeWord: z.boolean().default(false),
+  regex: z.boolean().default(false),
+  /** `default` hides node_modules/dist/.git; `hideRlm` also hides `.rlm`. */
+  excludePreset: z.enum(["default", "hideRlm"]).catch("default").default("default"),
+});
+
+/** Integrated terminal options. */
+export const TerminalSettings = z.object({
+  scrollback: z.union([z.literal(1000), z.literal(5000), z.literal(10000)]).catch(5000).default(5000),
+  cursorStyle: z.enum(["block", "underline", "bar"]).catch("block").default("block"),
+  /** Empty = OS default shell. Otherwise an id from the discovered profile list. */
+  profileId: z.string().max(120).default(""),
 });
 
 /** How a role's model chain behaves when a model fails mid-turn. */
@@ -192,13 +238,69 @@ export const LocalInferenceSettings = z.object({
   gpuHeadroomMB: z.number().int().min(0).default(1536),
 });
 
+/** Optional CSS color; empty keeps the built-in theme token. Invalid values are ignored when applied. */
+const CssColor = z.string().max(32).default("");
+
+/** True for #rgb / #rrggbb / #rrggbbaa. */
+export function isCssColor(v: string): boolean {
+  return v === "" || /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/.test(v);
+}
+
+/** Fonts, sizes, colors and git-diff display. Stored in the user profile with the rest of settings. */
+export const AppearanceSettings = z.object({
+  /** App-wide font: title bar, headings, buttons, menus, sidebars, settings, chat prose. */
+  uiFont: z.enum(["inter", "playfair", "vazirmatn"]).default("inter"),
+  /** Monospace (or Vazirmatn) for the editor, terminal, and code in chat only. */
+  codeFont: z.enum(["jetbrains", "vazirmatn"]).default("jetbrains"),
+  /** Shell UI size (activity bar, settings, explorer). Editor size stays on top-level `fontSize`. */
+  uiFontSize: z.number().int().min(10).max(24).default(13),
+  chatFontSize: z.number().int().min(10).max(24).default(13),
+  terminalFontSize: z.number().int().min(10).max(24).default(13),
+  editorLineHeight: z.number().min(1.4).max(1.8).default(1.6),
+  terminalLineHeight: z.number().min(1.4).max(1.8).default(1.4),
+  /** dark / light, or follow the OS (`prefers-color-scheme`). */
+  colorScheme: z.enum(["dark", "light", "system"]).default("dark"),
+  /** Form language: radius, stroke, shadow, hover, selection. Orthogonal to palette. */
+  chrome: z.enum(["sharp", "soft"]).catch("sharp").default("sharp"),
+  /** Color depth preset for dark/light; user `colors` overrides sit on top. */
+  palette: z.enum(["ink", "mist"]).catch("ink").default("ink"),
+  /** Overrides for the active theme palette; empty string = theme default. */
+  colors: z
+    .object({
+      bg: CssColor,
+      surface: CssColor,
+      text: CssColor,
+      accent: CssColor,
+      diffAdd: CssColor,
+      diffDel: CssColor,
+    })
+    .default({}),
+  activityBarSide: z.enum(["left", "right"]).default("left"),
+  editorMinimap: z.boolean().default(false),
+  editorWordWrap: z.boolean().default(false),
+  /** Monaco diff: true = side by side, false = inline (stacked). */
+  diffSideBySide: z.boolean().default(true),
+  diffIgnoreTrimWhitespace: z.boolean().default(false),
+  diffWordWrap: z.boolean().default(false),
+  /** M / A / D badges next to files in the explorer. */
+  showGitDecorations: z.boolean().default(true),
+});
+export type AppearanceSettings = z.infer<typeof AppearanceSettings>;
+
 /** Bumped when a default changes meaning; `migrateSettings` moves older files forward. */
-export const SETTINGS_VERSION = 2;
+export const SETTINGS_VERSION = 5;
 
 export const Settings = z.object({
   settingsVersion: z.number().int().default(SETTINGS_VERSION),
+  /** Last explicit dark/light choice. When `appearance.colorScheme` is `system`, the renderer resolves from the OS. */
   theme: z.enum(["dark", "light"]).default("dark"),
+  /** Editor font size (kept at the top level so older settings.json files keep working). */
   fontSize: z.number().int().min(10).max(24).default(13),
+  appearance: AppearanceSettings.default({}),
+  editor: EditorSettings.default({}),
+  files: FilesSettings.default({}),
+  search: SearchSettings.default({}),
+  terminal: TerminalSettings.default({}),
   userId: z.string().default("local-user"),
   persona: z.string().default(""),
   providers: z.array(ProviderConfig).default([
@@ -256,9 +358,65 @@ export type MemorySettings = z.infer<typeof MemorySettings>;
 export type ToolSettings = z.infer<typeof ToolSettings>;
 export type FailoverSettings = z.infer<typeof FailoverSettings>;
 export type OmniRouteSettings = z.infer<typeof OmniRouteSettings>;
+export type EditorSettings = z.infer<typeof EditorSettings>;
+export type FilesSettings = z.infer<typeof FilesSettings>;
+export type SearchSettings = z.infer<typeof SearchSettings>;
+export type TerminalSettings = z.infer<typeof TerminalSettings>;
+
+/** Keys a workspace `.rlm/settings.json` may override. Appearance, models and secrets stay user-only. */
+export const WORKSPACE_SETTINGS_KEYS = ["editor", "files", "search", "terminal", "tools"] as const;
+export type WorkspaceSettingsKey = (typeof WORKSPACE_SETTINGS_KEYS)[number];
+
+/** Whitelist for tools.* inside a workspace file. */
+const WORKSPACE_TOOLS_KEYS = new Set(["approvalMode", "applyEdits", "contextSelection", "contextActiveFile", "contextProblems"]);
+
+/** Strip a raw workspace patch down to allowed keys, then deep-merge onto user settings. */
+export function mergeWorkspaceSettings(user: Settings, workspaceRaw: unknown): Settings {
+  if (!workspaceRaw || typeof workspaceRaw !== "object" || Array.isArray(workspaceRaw)) return user;
+  const src = workspaceRaw as Record<string, unknown>;
+  const patch: Record<string, unknown> = {};
+  for (const key of WORKSPACE_SETTINGS_KEYS) {
+    if (!(key in src) || src[key] === undefined) continue;
+    if (key === "tools" && src.tools && typeof src.tools === "object" && !Array.isArray(src.tools)) {
+      const t: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(src.tools as Record<string, unknown>)) {
+        if (WORKSPACE_TOOLS_KEYS.has(k)) t[k] = v;
+      }
+      if (Object.keys(t).length) patch.tools = t;
+      continue;
+    }
+    patch[key] = src[key];
+  }
+  if (!Object.keys(patch).length) return user;
+  return Settings.parse(deepMergeSettings(user, patch));
+}
+
+function deepMergeSettings<T>(base: T, patch: unknown): T {
+  if (patch === null || typeof patch !== "object" || Array.isArray(patch)) return patch as T;
+  const out: Record<string, unknown> = { ...(base as Record<string, unknown>) };
+  for (const [k, v] of Object.entries(patch as Record<string, unknown>)) {
+    const cur = out[k];
+    out[k] = cur && typeof cur === "object" && !Array.isArray(cur) && v && typeof v === "object" && !Array.isArray(v) ? deepMergeSettings(cur, v) : v;
+  }
+  return out as T;
+}
+
+/** Folders excluded from search for each preset. */
+export function searchExcludeDirs(preset: SearchSettings["excludePreset"]): string[] {
+  const base = ["node_modules", "dist", ".git"];
+  return preset === "hideRlm" ? [...base, ".rlm"] : base;
+}
 
 export function defaultSettings(): Settings {
   return Settings.parse({});
+}
+
+/** Resolves dark/light from appearance + OS. */
+export function resolvedTheme(s: Pick<Settings, "theme" | "appearance">, systemDark = true): "dark" | "light" {
+  const scheme = s.appearance?.colorScheme ?? "dark";
+  if (scheme === "system") return systemDark ? "dark" : "light";
+  if (scheme === "light" || scheme === "dark") return scheme;
+  return s.theme === "light" ? "light" : "dark";
 }
 
 /** Settings files are saved whole, so a changed default reaches existing installs only through here. */
@@ -274,6 +432,29 @@ export function migrateSettings(raw: unknown): unknown {
     if (m.longTermScope === undefined || m.longTermScope === "user") m.longTermScope = "workspace";
     if (m.minScore === undefined || m.minScore === 0.45) m.minScore = 0.55;
     out.memory = m;
+  }
+  if (from < 3) {
+    // v3: appearance.colorScheme mirrors the old top-level theme unless the user already set one.
+    const prev = (out.appearance as Record<string, unknown> | undefined) ?? (r.appearance as Record<string, unknown> | undefined) ?? {};
+    const theme = r.theme === "light" ? "light" : "dark";
+    out.appearance = { ...prev, colorScheme: typeof prev.colorScheme === "string" ? prev.colorScheme : theme };
+  }
+  if (from < 4) {
+    // v4: chrome + palette default to the previous fixed look (sharp / ink).
+    const prev = (out.appearance as Record<string, unknown> | undefined) ?? (r.appearance as Record<string, unknown> | undefined) ?? {};
+    out.appearance = {
+      ...prev,
+      chrome: typeof prev.chrome === "string" ? prev.chrome : "sharp",
+      palette: typeof prev.palette === "string" ? prev.palette : "ink",
+    };
+  }
+  if (from < 5) {
+    // v5: editor/files/search/terminal blocks; map autoApplyEdits → applyEdits.
+    const tools = { ...((out.tools as Record<string, unknown> | undefined) ?? (r.tools as Record<string, unknown> | undefined) ?? {}) };
+    if (tools.applyEdits === undefined) {
+      tools.applyEdits = tools.autoApplyEdits === true ? "auto" : "ask";
+    }
+    out.tools = tools;
   }
   return out;
 }

@@ -94,7 +94,7 @@ function ModelManager() {
         const downloading = p && !p.done;
         const pct = downloading ? p.received / Math.max(1, p.total) : m.bytesOnDisk / Math.max(1, m.expectedBytes);
         return (
-          <div key={m.id} className="card mb-2 px-4 py-3">
+          <div key={m.id} className="card card-pad mb-2">
             <div className="flex items-center gap-3">
               <div className="min-w-0 flex-1">
                 <div className="text-[13.5px] font-semibold">{m.id === BUILTIN.agentModelId ? "FrogNano 4B" : m.id === BUILTIN.embedModelId ? "bge-m3" : m.id}</div>
@@ -167,7 +167,7 @@ function ModelRow({ m, providers, onPatch, onRemove, toast }: { m: ModelConfig; 
     }
   };
   return (
-    <div className="flex items-center gap-3 border-b border-line py-3 last:border-b-0" data-model={m.id}>
+    <div className="list-row" data-model={m.id}>
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2 text-[13px] font-medium">
           {m.label}
@@ -228,7 +228,7 @@ function AddModel({ s }: { s: Settings }) {
     setName("");
   };
   return (
-    <div className="card mt-3 flex flex-wrap items-center gap-2 p-3">
+    <div className="card card-pad mt-3 flex flex-wrap items-center gap-2">
       <Select value={providerId || apiProviders[0]!.id} width={160} options={apiProviders.map((p) => [p.id, p.label])} onChange={setProviderId} />
       <input className="input mono" style={{ width: 240 }} placeholder="model name, e.g. gpt-4.1-mini" value={name} onChange={(e) => setName(e.target.value)} />
       <Select value={kind} width={100} options={[["chat", "chat"], ["embed", "embed"]]} onChange={setKind} />
@@ -289,7 +289,7 @@ function Providers({ s }: { s: Settings }) {
           </Row>
         </div>
       ))}
-      <div className="card mt-3 p-3">
+      <div className="card card-pad mt-3">
         <div className="smallcaps mb-2">Add provider</div>
         <div className="mb-2 flex flex-wrap gap-1.5">
           {PRESETS.map((x, i) => (

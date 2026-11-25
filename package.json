@@ -10,6 +10,9 @@
   "scripts": {
     "dev": "pnpm --filter @rlm/desktop dev",
     "dev:nosandbox": "pnpm --filter @rlm/desktop dev -- --noSandbox",
+    "preview": "node scripts/dev-preview.mjs",
+    "preview:electron": "node scripts/dev-preview.mjs electron",
+    "preview:web": "node scripts/dev-preview.mjs web",
     "build": "pnpm --filter @rlm/desktop build",
     "typecheck": "pnpm -r typecheck",
     "test": "vitest run",

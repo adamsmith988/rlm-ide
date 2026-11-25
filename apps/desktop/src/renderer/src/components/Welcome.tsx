@@ -29,7 +29,7 @@ export function Welcome() {
           <p className="mt-5 max-w-[440px] text-[14px] text-dim">
             A local-first agent that plans in a live Python REPL, remembers what matters, and asks before it touches your files.
           </p>
-          <div className="mt-8 flex gap-3">
+          <div className="mt-8 flex flex-wrap items-center gap-3">
             <button className="btn btn-primary" style={{ height: 42, padding: "0 26px" }} onClick={() => void pickFolder()} data-testid="welcome-open">
               <IFolder size={15} /> Open folder
             </button>

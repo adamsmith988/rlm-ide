@@ -142,7 +142,9 @@ export class ToolExecutor {
   }
 
   private isPreApproved(d: ToolDescriptor, call: ToolCallInfo, scope: TurnToolScope, s: ToolSettings): boolean {
-    if (d.editsFiles && s.autoApplyEdits) return true;
+    // `diff` always shows the approval/preview path; only `auto` (or legacy flag) skips it.
+    if (d.editsFiles && s.applyEdits === "auto") return true;
+    if (d.editsFiles && s.applyEdits === "ask" && s.autoApplyEdits) return true;
     if (s.workspaceAllow.includes("*") || s.workspaceAllow.includes(d.id)) return true;
     if (this.sessionAllow.get(scope.chatId)?.has(d.id)) return true;
     if (d.id === "shell.run") {

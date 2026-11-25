@@ -376,7 +376,7 @@ function themeVars(dark: boolean): Record<string, string> {
     pieStrokeColor: bg,
     pieTitleTextColor: ink,
     pieLegendTextColor: ink,
-    fontFamily: "Inter, system-ui, sans-serif",
+    fontFamily: getComputedStyle(document.documentElement).getPropertyValue("--font-ui").trim() || "system-ui, sans-serif",
   };
 }
 

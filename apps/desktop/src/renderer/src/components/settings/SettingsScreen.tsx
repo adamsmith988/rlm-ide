@@ -3,7 +3,7 @@ import type { AppInfo, Settings } from "@rlm/contracts";
 import { call } from "../../api";
 import { useApp } from "../../store";
 import { Circles } from "../../ui/LineArt";
-import { Lines, Num, Ratio, Row, Section, Select, Text, Toggle } from "./fields";
+import { Lines, Num, Ratio, Row, Section, Segmented, Select, Text, Toggle } from "./fields";
 import { ModelsSection } from "./ModelsSection";
 
 const CATEGORIES = [
@@ -13,6 +13,10 @@ const CATEGORIES = [
   ["agent", "Agent & compaction"],
   ["local", "Local inference"],
   ["appearance", "Appearance"],
+  ["editor", "Editor"],
+  ["files", "Files"],
+  ["search", "Search"],
+  ["terminal", "Terminal"],
   ["skills", "Skills & MCP"],
   ["about", "About"],
 ] as const;
@@ -26,25 +30,29 @@ export function SettingsScreen() {
     <div className="h-full overflow-y-auto">
       <div className="relative overflow-hidden border-b border-line">
         <Circles count={2} size={700} />
-        <div className="relative mx-auto max-w-[920px] px-10 pb-6 pt-10">
+        <div className="settings-page settings-page--header relative">
           <div className="smallcaps">Preferences</div>
           <h1 className="heading m-0 mt-1 text-[44px] leading-none">Settings</h1>
-          <div className="mt-6 grid grid-cols-4 gap-2.5 lg:grid-cols-8">
+          <nav className="settings-nav" aria-label="Settings sections">
             {CATEGORIES.map(([id, label]) => (
-              <button key={id} className={`tile ${cat === id ? "on" : ""}`} data-testid={`settings-${id}`} onClick={() => setCat(id)}>
+              <button key={id} type="button" className={`settings-tab ${cat === id ? "on" : ""}`} data-testid={`settings-${id}`} onClick={() => setCat(id)}>
                 {label}
               </button>
             ))}
-          </div>
+          </nav>
         </div>
       </div>
-      <div className="mx-auto max-w-[920px] px-10 py-8 fade-in" key={cat}>
+      <div className="settings-page settings-page--body fade-in" key={cat}>
         {cat === "models" && <ModelsSection s={s} />}
         {cat === "memory" && <MemorySection s={s} />}
         {cat === "tools" && <ToolsSection s={s} />}
         {cat === "agent" && <AgentSection s={s} />}
         {cat === "local" && <LocalSection s={s} />}
         {cat === "appearance" && <AppearanceSection s={s} />}
+        {cat === "editor" && <EditorSection s={s} />}
+        {cat === "files" && <FilesSection s={s} />}
+        {cat === "search" && <SearchSection s={s} />}
+        {cat === "terminal" && <TerminalSection s={s} />}
         {cat === "skills" && <SkillsMcpSection s={s} />}
         {cat === "about" && <AboutSection s={s} />}
       </div>
@@ -144,7 +152,7 @@ function SkillsMcpSection({ s }: { s: Settings }) {
       <Section title="Project skills" hint="Folders in .rlm/skills/<name>/ with a SKILL.md. The agent loads them with skills.read and extra files with skills.read_file.">
         {project.length === 0 && <div className="text-[12px] text-dim">No project skills yet. Add .rlm/skills/&lt;name&gt;/SKILL.md in this folder.</div>}
         {project.map((sk) => (
-          <div key={sk.name} className="mb-2 rounded-[12px] border border-line px-3 py-2" data-testid="project-skill">
+          <div key={sk.name} className="mb-2 rounded-md border border-stroke border-line px-3 py-2" data-testid="project-skill">
             <div className="font-code text-[13px]">/{sk.name}</div>
             {sk.description && <div className="mt-0.5 text-[12px] text-dim">{sk.description}</div>}
             {sk.files.length > 0 && <div className="mt-1 text-[11px] text-faint">{sk.files.join(" · ")}</div>}
@@ -153,7 +161,7 @@ function SkillsMcpSection({ s }: { s: Settings }) {
       </Section>
       <Section title="Your skills" hint="These follow you across projects. Write the full procedure. The agent loads them with skills.read when a request matches. Names are letters, numbers, dots, and dashes.">
         {skills.map((sk) => (
-          <div key={sk.id} className="mb-3 rounded-[12px] border border-line p-3" data-testid="skill-editor">
+          <div key={sk.id} className="mb-3 rounded-md border border-stroke border-line p-3" data-testid="skill-editor">
             <div className="mb-2 flex items-center gap-2">
               <Text value={sk.name} width={180} mono onChange={(v) => setSkill(sk.id, { name: v.trim().replace(/[^\w.-]/g, "").slice(0, 40) || sk.name })} />
               <Text value={sk.description} width={280} placeholder="What this skill is for" onChange={(v) => setSkill(sk.id, { description: v })} />
@@ -177,7 +185,7 @@ function SkillsMcpSection({ s }: { s: Settings }) {
           const st = statusFor(sv.id, sv.name);
           const live = sv.enabled ? (st?.error ? `error: ${st.error}` : st ? `${st.tools.length} tools` : "starting…") : "disabled";
           return (
-            <div key={sv.id} className="mb-3 rounded-[12px] border border-line p-3" data-testid="mcp-editor">
+            <div key={sv.id} className="mb-3 rounded-md border border-stroke border-line p-3" data-testid="mcp-editor">
               <div className="mb-2 flex flex-wrap items-center gap-2">
                 <Text value={sv.name} width={160} placeholder="Name" onChange={(v) => patch({ mcp: mcp.map((x) => (x.id === sv.id ? { ...x, name: v } : x)) })} />
                 <Text value={sv.command} width={220} mono placeholder="npx" onChange={(v) => patch({ mcp: mcp.map((x) => (x.id === sv.id ? { ...x, command: v } : x)) })} />
@@ -222,14 +230,33 @@ function ToolsSection({ s }: { s: Settings }) {
         <Row label="Default approval" hint="How long an 'allow' lasts when you don't pick explicitly.">
           <Select value={t.approvalMode} options={[["ask", "Ask every time"], ["session", "Per chat"], ["workspace", "Per workspace"]]} onChange={(v) => set({ approvalMode: v })} />
         </Row>
-        <Row label="Auto-apply edits" hint="Skip approval for file edits. You can still review and revert every edit.">
-          <Toggle value={t.autoApplyEdits} onChange={(v) => set({ autoApplyEdits: v })} />
+        <Row label="Apply edits" hint="Ask for approval, show a diff first, or write immediately. You can still review and revert every edit.">
+          <Select
+            value={t.applyEdits}
+            options={[
+              ["ask", "Ask every time"],
+              ["diff", "Show diff first"],
+              ["auto", "Apply automatically"],
+            ]}
+            onChange={(v) => set({ applyEdits: v })}
+          />
         </Row>
         <Row label="Second-opinion check" hint="Ask the summarizer model to sanity-check risky actions before showing them.">
           <Toggle value={t.actionCheck} onChange={(v) => set({ actionCheck: v })} />
         </Row>
         <Row label="Always allowed tools" hint={'Tool ids auto-approved in this workspace. "*" allows everything.'}>
           <Lines value={t.workspaceAllow} onChange={(v) => set({ workspaceAllow: v })} placeholder="fs.write_file" />
+        </Row>
+      </Section>
+      <Section title="Agent context" hint="Implicit context sent with each turn so the agent sees what you're looking at.">
+        <Row label="Include selection" hint="Send the current editor selection with the turn.">
+          <Toggle value={t.contextSelection} onChange={(v) => set({ contextSelection: v })} />
+        </Row>
+        <Row label="Include active file" hint="Send the path and contents of the open file.">
+          <Toggle value={t.contextActiveFile} onChange={(v) => set({ contextActiveFile: v })} />
+        </Row>
+        <Row label="Include problems" hint="Send diagnostics from the open files.">
+          <Toggle value={t.contextProblems} onChange={(v) => set({ contextProblems: v })} />
         </Row>
       </Section>
       <Section title="Shell">
@@ -350,26 +377,389 @@ function LocalSection({ s }: { s: Settings }) {
   );
 }
 
-function AppearanceSection({ s }: { s: Settings }) {
+function EditorSection({ s }: { s: Settings }) {
   const patch = usePatch();
+  const e = s.editor;
+  const set = (p: Partial<Settings["editor"]>) => patch({ editor: p });
   return (
-    <Section title="Appearance">
-      <Row label="Theme">
-        <div className="flex gap-2">
-          {(["dark", "light"] as const).map((t) => (
-            <button key={t} className={`tile ${s.theme === t ? "on" : ""}`} style={{ minHeight: 0, width: 96, padding: "8px 12px" }} onClick={() => patch({ theme: t })}>
-              {t}
-            </button>
-          ))}
-        </div>
+    <Section title="Editor" hint="Monaco editor behaviour. Minimap and word wrap stay under Appearance.">
+      <Row label="Tab size">
+        <Select
+          value={String(e.tabSize) as "2" | "4" | "8"}
+          options={[
+            ["2", "2"],
+            ["4", "4"],
+            ["8", "8"],
+          ]}
+          onChange={(v) => set({ tabSize: Number(v) as 2 | 4 | 8 })}
+        />
       </Row>
-      <Row label="Editor font size">
-        <Num value={s.fontSize} min={10} max={24} onChange={(v) => patch({ fontSize: v ?? 13 })} suffix="px" width={70} />
+      <Row label="Insert spaces" hint="Use spaces instead of tabs when indenting.">
+        <Toggle value={e.insertSpaces} onChange={(v) => set({ insertSpaces: v })} />
       </Row>
-      <Row label="About you" hint="A short note the agent always sees, e.g. your role or style preferences.">
-        <Text value={s.persona} width={360} onChange={(v) => patch({ persona: v })} placeholder="Senior TS engineer; prefer small diffs" />
+      <Row label="Detect indentation" hint="Guess tab size from the file contents.">
+        <Toggle value={e.detectIndentation} onChange={(v) => set({ detectIndentation: v })} />
+      </Row>
+      <Row label="Sticky scroll" hint="Pin nested scopes at the top of the editor.">
+        <Toggle value={e.stickyScroll} onChange={(v) => set({ stickyScroll: v })} />
+      </Row>
+      <Row label="Cursor style">
+        <Select
+          value={e.cursorStyle}
+          options={[
+            ["line", "Line"],
+            ["block", "Block"],
+            ["underline", "Underline"],
+          ]}
+          onChange={(v) => set({ cursorStyle: v })}
+        />
+      </Row>
+      <Row label="Cursor blinking">
+        <Select
+          value={e.cursorBlinking}
+          options={[
+            ["solid", "Solid"],
+            ["blink", "Blink"],
+            ["smooth", "Smooth"],
+          ]}
+          onChange={(v) => set({ cursorBlinking: v })}
+        />
+      </Row>
+      <Row label="Line numbers">
+        <Select
+          value={e.lineNumbers}
+          options={[
+            ["on", "On"],
+            ["off", "Off"],
+            ["relative", "Relative"],
+          ]}
+          onChange={(v) => set({ lineNumbers: v })}
+        />
+      </Row>
+      <Row label="Render whitespace">
+        <Select
+          value={e.renderWhitespace}
+          options={[
+            ["none", "None"],
+            ["boundary", "Boundary"],
+            ["all", "All"],
+          ]}
+          onChange={(v) => set({ renderWhitespace: v })}
+        />
+      </Row>
+      <Row label="Window zoom" hint="Zoom the whole window, separate from editor font size.">
+        <Select
+          value={String(e.windowZoom) as "80" | "90" | "100" | "110" | "125" | "150"}
+          options={[
+            ["80", "80%"],
+            ["90", "90%"],
+            ["100", "100%"],
+            ["110", "110%"],
+            ["125", "125%"],
+            ["150", "150%"],
+          ]}
+          onChange={(v) => set({ windowZoom: parseInt(v, 10) as Settings["editor"]["windowZoom"] })}
+        />
+      </Row>
+      <Row label="Breadcrumbs" hint="Show the path trail above the editor.">
+        <Toggle value={e.breadcrumbs} onChange={(v) => set({ breadcrumbs: v })} />
+      </Row>
+      <Row label="Open editors" hint="Show the open-editors list in the sidebar.">
+        <Toggle value={e.openEditors} onChange={(v) => set({ openEditors: v })} />
       </Row>
     </Section>
+  );
+}
+
+function FilesSection({ s }: { s: Settings }) {
+  const patch = usePatch();
+  const f = s.files;
+  const set = (p: Partial<Settings["files"]>) => patch({ files: p });
+  return (
+    <Section title="Files" hint="How and when open files are saved.">
+      <Row label="Auto save">
+        <Select
+          value={f.autoSave}
+          options={[
+            ["off", "Off"],
+            ["afterDelay", "After delay"],
+            ["onFocusChange", "On focus change"],
+            ["onWindowChange", "On window change"],
+          ]}
+          onChange={(v) => set({ autoSave: v })}
+        />
+      </Row>
+      <Row label="Auto save delay" hint="Used when auto save is After delay.">
+        <Select
+          value={String(f.autoSaveDelayMs) as "500" | "1000" | "2000"}
+          options={[
+            ["500", "500 ms"],
+            ["1000", "1000 ms"],
+            ["2000", "2000 ms"],
+          ]}
+          onChange={(v) => set({ autoSaveDelayMs: Number(v) as 500 | 1000 | 2000 })}
+        />
+      </Row>
+    </Section>
+  );
+}
+
+function SearchSection({ s }: { s: Settings }) {
+  const patch = usePatch();
+  const q = s.search;
+  const set = (p: Partial<Settings["search"]>) => patch({ search: p });
+  return (
+    <Section title="Search" hint="Default options for workspace search.">
+      <Row label="Case sensitive">
+        <Toggle value={q.caseSensitive} onChange={(v) => set({ caseSensitive: v })} />
+      </Row>
+      <Row label="Whole word">
+        <Toggle value={q.wholeWord} onChange={(v) => set({ wholeWord: v })} />
+      </Row>
+      <Row label="Regular expression">
+        <Toggle value={q.regex} onChange={(v) => set({ regex: v })} />
+      </Row>
+      <Row label="Exclude folders" hint="Default hides node_modules, dist, and .git. Hide .rlm also excludes the project store.">
+        <Select
+          value={q.excludePreset}
+          options={[
+            ["default", "Default"],
+            ["hideRlm", "Also hide .rlm"],
+          ]}
+          onChange={(v) => set({ excludePreset: v })}
+        />
+      </Row>
+    </Section>
+  );
+}
+
+function TerminalSection({ s }: { s: Settings }) {
+  const patch = usePatch();
+  const t = s.terminal;
+  const set = (p: Partial<Settings["terminal"]>) => patch({ terminal: p });
+  const [profiles, setProfiles] = useState<Array<{ id: string; label: string }>>([]);
+  useEffect(() => {
+    void call<Array<{ id: string; label: string }>>("pty:profiles", {}).then(setProfiles, () => setProfiles([]));
+  }, []);
+  return (
+    <Section title="Terminal" hint="Integrated terminal options. Font size stays under Appearance. Profile is chosen from shells found on this machine.">
+      <Row label="Scrollback">
+        <Select
+          value={String(t.scrollback) as "1000" | "5000" | "10000"}
+          options={[
+            ["1000", "1000 lines"],
+            ["5000", "5000 lines"],
+            ["10000", "10000 lines"],
+          ]}
+          onChange={(v) => set({ scrollback: Number(v) as 1000 | 5000 | 10000 })}
+        />
+      </Row>
+      <Row label="Cursor style">
+        <Select
+          value={t.cursorStyle}
+          options={[
+            ["block", "Block"],
+            ["underline", "Underline"],
+            ["bar", "Bar"],
+          ]}
+          onChange={(v) => set({ cursorStyle: v })}
+        />
+      </Row>
+      <Row label="Profile" hint="Only shells discovered on this computer are listed.">
+        <Select
+          value={t.profileId || ""}
+          options={[["", "OS default"], ...profiles.map((p) => [p.id, p.label] as [string, string])]}
+          onChange={(v) => set({ profileId: v })}
+        />
+      </Row>
+    </Section>
+  );
+}
+
+function AppearanceSection({ s }: { s: Settings }) {
+  const patch = usePatch();
+  const a = s.appearance;
+  const setA = (p: Partial<Settings["appearance"]>) => {
+    const next = { ...a, ...p };
+    const top: Partial<Settings> = { appearance: next };
+    if (p.colorScheme === "dark" || p.colorScheme === "light") top.theme = p.colorScheme;
+    void patch(top);
+  };
+  const setColor = (key: keyof Settings["appearance"]["colors"], value: string) =>
+    setA({ colors: { ...a.colors, [key]: value.trim() } });
+  return (
+    <>
+      <Section title="Look" hint="Chrome is form language (radius, stroke, shadow, hover). Palette is color depth. Both are independent presets — add more later without touching components.">
+        <div className="card-pad mb-3 rounded-md border border-line bg-surface" style={{ boxShadow: "var(--shadow)" }} data-testid="look-preview">
+          <div className="flex flex-wrap items-center gap-[var(--control-gap)]">
+            <button type="button" className="btn btn-sm">
+              Secondary
+            </button>
+            <button type="button" className="btn btn-primary btn-sm">
+              Primary
+            </button>
+            <span className="rounded-sm border border-line px-2 py-1 text-[11px] text-dim">line · radius · shadow</span>
+          </div>
+          <div className="mt-2 text-[11.5px] leading-[var(--label-line)] text-dim">
+            Chrome <span className="mono text-ink">{a.chrome}</span> · Palette <span className="mono text-ink">{a.palette}</span>
+          </div>
+        </div>
+        <Row label="Chrome" hint="Sharp = current crisp look. Soft = gentler radius, thinner strokes, softer hover and selection.">
+          <Segmented
+            value={a.chrome}
+            testIdPrefix="chrome"
+            options={[
+              ["sharp", "Sharp"],
+              ["soft", "Soft"],
+            ]}
+            onChange={(v) => setA({ chrome: v })}
+          />
+        </Row>
+        <Row label="Palette" hint="Ink = high-contrast (current). Mist = lifted dark and softer borders.">
+          <Segmented
+            value={a.palette}
+            testIdPrefix="palette"
+            options={[
+              ["ink", "Ink"],
+              ["mist", "Mist"],
+            ]}
+            onChange={(v) => setA({ palette: v })}
+          />
+        </Row>
+      </Section>
+      <Section title="Fonts" hint="Saved in your profile. The app font covers the title bar, headings, buttons, menus, and body text. Code font is only for the editor, terminal, and monospace snippets.">
+        <div className="card-pad mb-3 rounded-md border border-line bg-surface-2" data-testid="font-preview">
+          <div className="heading text-[22px] leading-[var(--label-line)]" style={{ fontFamily: "var(--font-head)", fontSize: Math.max(a.uiFontSize + 8, 18) }}>
+            نمونه تیتر · Heading
+          </div>
+          <div className="mt-2 leading-[var(--body-line)]" style={{ fontFamily: "var(--font-ui)", fontSize: a.uiFontSize }}>
+            نمونه رابط · Buttons, menus, and body text
+          </div>
+          <div className="mt-2 mono text-dim leading-[var(--label-line)]" style={{ fontFamily: "var(--font-code)", fontSize: s.fontSize }}>
+            const hello = "code sample";
+          </div>
+        </div>
+        <Row label="App font" hint="Whole shell: headers, buttons, sidebars, settings, chat prose.">
+          <Select
+            value={a.uiFont}
+            width={220}
+            options={[
+              ["inter", "Inter (default)"],
+              ["playfair", "Playfair Display"],
+              ["vazirmatn", "Vazirmatn"],
+            ]}
+            onChange={(v) => setA({ uiFont: v as Settings["appearance"]["uiFont"] })}
+          />
+        </Row>
+        <Row label="Code font" hint="Editor, terminal, and monospace text in chat.">
+          <Select
+            value={a.codeFont}
+            width={220}
+            options={[
+              ["jetbrains", "JetBrains Mono (default)"],
+              ["vazirmatn", "Vazirmatn"],
+            ]}
+            onChange={(v) => setA({ codeFont: v as Settings["appearance"]["codeFont"] })}
+          />
+        </Row>
+        <Row label="Interface size">
+          <Num value={a.uiFontSize} min={10} max={24} onChange={(v) => setA({ uiFontSize: v ?? 13 })} suffix="px" width={70} />
+        </Row>
+        <Row label="Chat size">
+          <Num value={a.chatFontSize} min={10} max={24} onChange={(v) => setA({ chatFontSize: v ?? 13 })} suffix="px" width={70} />
+        </Row>
+        <Row label="Editor size">
+          <Num value={s.fontSize} min={10} max={24} onChange={(v) => patch({ fontSize: v ?? 13 })} suffix="px" width={70} />
+        </Row>
+        <Row label="Terminal size">
+          <Num value={a.terminalFontSize} min={10} max={24} onChange={(v) => setA({ terminalFontSize: v ?? 13 })} suffix="px" width={70} />
+        </Row>
+        <Row label="Editor line height">
+          <Num value={a.editorLineHeight} min={1.4} max={1.8} step={0.05} onChange={(v) => setA({ editorLineHeight: v ?? 1.6 })} width={80} />
+        </Row>
+        <Row label="Terminal line height">
+          <Num value={a.terminalLineHeight} min={1.4} max={1.8} step={0.05} onChange={(v) => setA({ terminalLineHeight: v ?? 1.4 })} width={80} />
+        </Row>
+      </Section>
+      <Section title="Theme & colors" hint="Manual colors override the active palette. Leave empty to keep the palette default.">
+        <Row label="Color scheme" hint="System follows the OS light/dark setting.">
+          <Segmented
+            value={a.colorScheme}
+            testIdPrefix="theme"
+            options={[
+              ["dark", "Dark"],
+              ["light", "Light"],
+              ["system", "System"],
+            ]}
+            onChange={(v) => setA({ colorScheme: v })}
+          />
+        </Row>
+        <Row label="Background" hint="Empty = palette default. Use #rgb or #rrggbb.">
+          <Text value={a.colors.bg} width={120} mono placeholder="#0b0b0c" onChange={(v) => setColor("bg", v)} />
+        </Row>
+        <Row label="Surface">
+          <Text value={a.colors.surface} width={120} mono placeholder="#141415" onChange={(v) => setColor("surface", v)} />
+        </Row>
+        <Row label="Text">
+          <Text value={a.colors.text} width={120} mono placeholder="#f4f4f2" onChange={(v) => setColor("text", v)} />
+        </Row>
+        <Row label="Accent">
+          <Text value={a.colors.accent} width={120} mono placeholder="#ffffff" onChange={(v) => setColor("accent", v)} />
+        </Row>
+        <Row label="Diff added">
+          <Text value={a.colors.diffAdd} width={120} mono placeholder="#6eb478" onChange={(v) => setColor("diffAdd", v)} />
+        </Row>
+        <Row label="Diff removed">
+          <Text value={a.colors.diffDel} width={120} mono placeholder="#dc6e6e" onChange={(v) => setColor("diffDel", v)} />
+        </Row>
+      </Section>
+      <Section title="Layout">
+        <Row label="Activity bar">
+          <Select
+            value={a.activityBarSide}
+            width={160}
+            options={[
+              ["left", "Left"],
+              ["right", "Right"],
+            ]}
+            onChange={(v) => setA({ activityBarSide: v as "left" | "right" })}
+          />
+        </Row>
+        <Row label="Editor minimap">
+          <Toggle value={a.editorMinimap} onChange={(v) => setA({ editorMinimap: v })} />
+        </Row>
+        <Row label="Wrap lines in the editor">
+          <Toggle value={a.editorWordWrap} onChange={(v) => setA({ editorWordWrap: v })} />
+        </Row>
+      </Section>
+      <Section title="Source control display" hint="How file diffs open from the Source Control panel and how the explorer marks changed files.">
+        <Row label="Diff layout">
+          <Select
+            value={a.diffSideBySide ? "side" : "inline"}
+            width={200}
+            options={[
+              ["side", "Side by side"],
+              ["inline", "Inline (stacked)"],
+            ]}
+            onChange={(v) => setA({ diffSideBySide: v === "side" })}
+          />
+        </Row>
+        <Row label="Ignore trailing whitespace in diffs">
+          <Toggle value={a.diffIgnoreTrimWhitespace} onChange={(v) => setA({ diffIgnoreTrimWhitespace: v })} />
+        </Row>
+        <Row label="Wrap lines in diffs">
+          <Toggle value={a.diffWordWrap} onChange={(v) => setA({ diffWordWrap: v })} />
+        </Row>
+        <Row label="Git badges in the explorer">
+          <Toggle value={a.showGitDecorations} onChange={(v) => setA({ showGitDecorations: v })} />
+        </Row>
+      </Section>
+      <Section title="About you">
+        <Row label="Persona" hint="A short note the agent always sees, e.g. your role or style preferences.">
+          <Text value={s.persona} width={360} onChange={(v) => patch({ persona: v })} placeholder="Senior TS engineer; prefer small diffs" />
+        </Row>
+      </Section>
+    </>
   );
 }
 

@@ -345,6 +345,7 @@ function BackLink({ onClick, label }: { onClick: () => void; label: string }) {
 
 /** Unified diff, split per file, with added and removed lines marked. */
 export function DiffView({ diff, truncated }: { diff: string; truncated?: boolean }) {
+  const wrap = useApp((s) => s.settings?.appearance.diffWordWrap ?? false);
   const files = useMemo(() => {
     const out: Array<{ name: string; lines: string[] }> = [];
     for (const line of diff.split("\n")) {
@@ -359,13 +360,13 @@ export function DiffView({ diff, truncated }: { diff: string; truncated?: boolea
       {files.map((f) => (
         <div key={f.name} className="card overflow-hidden">
           <div className="mono border-b border-line bg-surface-2 px-3 py-1.5 text-[12px] font-semibold">{f.name}</div>
-          <pre className="mono m-0 overflow-x-auto text-[11.5px] leading-[1.55]">
+          <pre className={`mono m-0 text-[11.5px] leading-[1.55] ${wrap ? "whitespace-pre-wrap break-words" : "overflow-x-auto"}`}>
             {f.lines.map((l, i) => (
               <div
                 key={i}
                 className="px-3"
                 style={{
-                  background: l.startsWith("+") ? "color-mix(in srgb, var(--ok) 14%, transparent)" : l.startsWith("-") ? "color-mix(in srgb, var(--err) 14%, transparent)" : undefined,
+                  background: l.startsWith("+") ? "var(--diff-add)" : l.startsWith("-") ? "var(--diff-del)" : undefined,
                   color: l.startsWith("@@") ? "var(--text-faint)" : undefined,
                 }}
               >

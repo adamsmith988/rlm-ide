@@ -8,6 +8,8 @@ export const baseName = (p: string): string => p.replace(/[\\/]+$/, "").split(/[
 
 export type Activity = "explorer" | "search" | "git" | "chats" | "team" | "hub" | "memory" | "settings";
 
+export type EditorGroup = "primary" | "secondary";
+
 export interface Tab {
   id: string;
   path: string;
@@ -17,6 +19,8 @@ export interface Tab {
   saved: string;
   binary?: boolean;
   diff?: { before: string; after: string; editId?: string };
+  /** Editor group when split is on; defaults to primary. */
+  group?: EditorGroup;
 }
 
 /** Something from the browser the user attached to the next message. */
@@ -42,6 +46,10 @@ export interface AppState {
   bottomTab: "terminal" | "problems" | "output";
   tabs: Tab[];
   activeTab: string | null;
+  /** Side-by-side editor groups. */
+  split: boolean;
+  /** Active tab id in the secondary group when `split` is on. */
+  activeSecondary: string | null;
   selection: string;
   cursorLine: number;
   diagnostics: Array<{ path: string; line: number; severity: string; message: string }>;
@@ -76,7 +84,12 @@ export interface AppState {
   openFile(path: string, opts?: { line?: number }): Promise<void>;
   openDiff(path: string, before: string, after: string, editId?: string): void;
   closeTab(id: string): void;
+  focusTab(id: string): void;
+  toggleSplit(): void;
+  moveTabToGroup(id: string, group: EditorGroup): void;
   saveTab(id: string): Promise<void>;
+  /** Persist every dirty file tab. */
+  saveAllDirty(): Promise<void>;
   setTabContent(id: string, content: string): void;
   refreshChats(): Promise<void>;
   selectChat(id: string | null): Promise<void>;
@@ -115,7 +128,11 @@ export const pendingLine: { path: string; line: number } | { path: ""; line: 0 }
 
 function toUi(m: StoredMessage): UiMessage {
   let ui: UiMessage = { id: m.id, turnId: m.turnId, role: m.role, origin: m.origin, text: m.text, status: m.status, blocks: [], lastSeq: -1, feedback: m.feedback ?? null };
-  if (m.role === "assistant" && m.events) for (const ev of m.events) ui = applyEvent(ui, ev);
+  if (m.role === "assistant" && m.events?.length) {
+    // Cap replay size — unbounded event streams were blowing the renderer heap (white screen / OOM).
+    const evs = m.events.length > 800 ? m.events.slice(-800) : m.events;
+    for (const ev of evs) ui = applyEvent(ui, ev);
+  }
   if (m.role === "assistant") {
     ui.status = m.status;
     if (!ui.blocks.some((b) => b.kind === "text") && m.text) ui.blocks.push({ kind: "text", text: m.text });
@@ -129,11 +146,15 @@ export const useApp = create<AppState>((set, get) => ({
   workspace: null,
   activity: "explorer",
   sidebar: true,
-  bottom: true,
-  agent: true,
+  // Both panels stay closed at startup. Opening PTY/xterm or hydrating large chat
+  // event streams has OOMed the renderer (blank white window). Ctrl+J / Ctrl+L open them.
+  bottom: false,
+  agent: false,
   bottomTab: "terminal",
   tabs: [],
   activeTab: null,
+  split: false,
+  activeSecondary: null,
   selection: "",
   cursorLine: 1,
   diagnostics: [],
@@ -181,24 +202,27 @@ export const useApp = create<AppState>((set, get) => ({
   async loadSettings() {
     const s = await call<Settings>("settings:get", {});
     set({ settings: s });
-    document.documentElement.dataset.theme = s.theme;
+    const { applyAppearance } = await import("./appearance");
+    applyAppearance(s);
   },
 
   async updateSettings(patch) {
     const s = await call<Settings>("settings:update", { patch });
     set({ settings: s });
-    document.documentElement.dataset.theme = s.theme;
+    const { applyAppearance } = await import("./appearance");
+    applyAppearance(s);
   },
 
   async openWorkspace(root) {
     try {
       const ws = await call<{ root: string; name: string }>("workspace:open", { root });
-      set({ workspace: ws, tabs: [], activeTab: null, activity: "explorer", treeVersion: get().treeVersion + 1 });
+      set({ workspace: ws, tabs: [], activeTab: null, activeSecondary: null, split: false, activity: "explorer", treeVersion: get().treeVersion + 1 });
       await get().loadSettings();
       await get().refreshChats();
       await get().refreshGit();
-      // Chats are per project: the list now holds only this folder's chats, and none may stay selected from another.
-      await get().selectChat(get().chats[0]?.id ?? null);
+      // Chats are per project. Only set the id here — full message hydrate waits until the agent panel needs it
+      // (loading a large transcript during workspace open was OOMing the renderer → white window).
+      set({ chatId: get().chats[0]?.id ?? null, messages: {} });
     } catch (e) {
       get().toast(errText(e), "error");
     }
@@ -228,12 +252,12 @@ export const useApp = create<AppState>((set, get) => ({
     const existing = get().tabs.find((t) => t.kind === "file" && t.path === path);
     if (opts?.line) Object.assign(pendingLine, { path, line: opts.line });
     if (existing) {
-      set({ activeTab: existing.id });
+      get().focusTab(existing.id);
       return;
     }
     try {
       const r = await call<{ content: string; binary: boolean }>("fs:readFile", { path });
-      const tab: Tab = { id: `file:${path}`, path, title: path.split("/").pop() ?? path, kind: "file", content: r.content, saved: r.content, binary: r.binary };
+      const tab: Tab = { id: `file:${path}`, path, title: path.split("/").pop() ?? path, kind: "file", content: r.content, saved: r.content, binary: r.binary, group: "primary" };
       set({ tabs: [...get().tabs, tab], activeTab: tab.id });
     } catch (e) {
       get().toast(errText(e), "error");
@@ -243,15 +267,71 @@ export const useApp = create<AppState>((set, get) => ({
   openDiff(path, before, after, editId) {
     const id = `diff:${editId ?? path}`;
     const tabs = get().tabs.filter((t) => t.id !== id);
-    const tab: Tab = { id, path, title: `${path.split("/").pop()} (AI edit)`, kind: "diff", content: after, saved: after, diff: { before, after, editId } };
-    set({ tabs: [...tabs, tab], activeTab: id });
+    const group: EditorGroup = get().split ? "secondary" : "primary";
+    const tab: Tab = { id, path, title: `${path.split("/").pop()} (AI edit)`, kind: "diff", content: after, saved: after, diff: { before, after, editId }, group };
+    if (group === "secondary") set({ tabs: [...tabs, tab], activeSecondary: id });
+    else set({ tabs: [...tabs, tab], activeTab: id });
   },
 
   closeTab(id) {
     const tabs = get().tabs;
     const i = tabs.findIndex((t) => t.id === id);
+    if (i < 0) return;
+    const closed = tabs[i]!;
     const next = tabs.filter((t) => t.id !== id);
-    set({ tabs: next, activeTab: get().activeTab === id ? (next[Math.min(i, next.length - 1)]?.id ?? null) : get().activeTab });
+    const group = closed.group ?? "primary";
+    const peers = next.filter((t) => (t.group ?? "primary") === group);
+    const peerIdx = tabs.filter((t) => (t.group ?? "primary") === group).findIndex((t) => t.id === id);
+    const fallback = peers[Math.min(Math.max(peerIdx, 0), Math.max(peers.length - 1, 0))]?.id ?? null;
+    const patch: Partial<AppState> = { tabs: next };
+    if (get().split) {
+      if (group === "secondary" && get().activeSecondary === id) patch.activeSecondary = fallback;
+      if (group === "primary" && get().activeTab === id) patch.activeTab = fallback;
+    } else {
+      if (get().activeTab === id) patch.activeTab = next[Math.min(i, next.length - 1)]?.id ?? null;
+      if (get().activeSecondary === id) patch.activeSecondary = null;
+    }
+    set(patch);
+  },
+
+  focusTab(id) {
+    const t = get().tabs.find((x) => x.id === id);
+    if (!t) return;
+    if (get().split && (t.group ?? "primary") === "secondary") set({ activeSecondary: id });
+    else set({ activeTab: id });
+  },
+
+  toggleSplit() {
+    const on = !get().split;
+    if (on) {
+      set({ split: true, activeSecondary: get().activeSecondary ?? get().tabs.find((t) => (t.group ?? "primary") === "secondary")?.id ?? null });
+      return;
+    }
+    set({
+      split: false,
+      activeSecondary: null,
+      tabs: get().tabs.map((t) => ({ ...t, group: "primary" as EditorGroup })),
+    });
+  },
+
+  moveTabToGroup(id, group) {
+    const tabs = get().tabs.map((t) => (t.id === id ? { ...t, group } : t));
+    const patch: Partial<AppState> = { tabs };
+    if (group === "secondary") {
+      patch.activeSecondary = id;
+      if (get().activeTab === id) {
+        const primary = tabs.filter((t) => t.id !== id && (t.group ?? "primary") === "primary");
+        patch.activeTab = primary[primary.length - 1]?.id ?? null;
+      }
+    } else {
+      patch.activeTab = id;
+      if (get().activeSecondary === id) {
+        const secondary = tabs.filter((t) => t.id !== id && (t.group ?? "primary") === "secondary");
+        patch.activeSecondary = secondary[secondary.length - 1]?.id ?? null;
+      }
+    }
+    if (!get().split && group === "secondary") patch.split = true;
+    set(patch);
   },
 
   async saveTab(id) {
@@ -260,10 +340,16 @@ export const useApp = create<AppState>((set, get) => ({
     try {
       await call("fs:writeFile", { path: t.path, content: t.content });
       set({ tabs: get().tabs.map((x) => (x.id === id ? { ...x, saved: x.content } : x)) });
+      void call("history:snapshot", { path: t.path, content: t.content }).catch(() => {});
       void get().refreshGit();
     } catch (e) {
       get().toast(errText(e), "error");
     }
+  },
+
+  async saveAllDirty() {
+    const dirty = get().tabs.filter((t) => t.kind === "file" && t.content !== t.saved);
+    for (const t of dirty) await get().saveTab(t.id);
   },
 
   setTabContent(id, content) {
@@ -279,19 +365,25 @@ export const useApp = create<AppState>((set, get) => ({
     set({ chatId: id });
     if (!id) return;
     void get().loadBoard(id);
-    const msgs = await call<StoredMessage[]>("chat:messages", { chatId: id });
-    set({ messages: { ...get().messages, [id]: msgs.map(toUi) } });
-    const active = await call<string | null>("chat:activeTurn", { chatId: id });
-    if (active) {
-      const list = get().messages[id] ?? [];
-      const msg = list.find((m) => m.turnId === active && m.role === "assistant");
-      const replay = await call<TurnEvent[]>("chat:subscribe", { turnId: active, lastSeq: msg?.lastSeq ?? -1 });
-      for (const ev of replay) get().onTurnEvent(ev);
-    } else {
-      const list = get().messages[id] ?? [];
-      if (list.some((m) => m.status === "running")) {
-        set({ messages: { ...get().messages, [id]: list.map((m) => (m.status === "running" ? { ...m, status: "cancelled" } : m)) } });
+    try {
+      // History is text-only from the host (no multi‑MB event replay) — keeps click-to-open from OOM'ing.
+      const msgs = await call<StoredMessage[]>("chat:messages", { chatId: id });
+      set({ messages: { ...get().messages, [id]: msgs.map(toUi) } });
+      const active = await call<string | null>("chat:activeTurn", { chatId: id });
+      if (active) {
+        const list = get().messages[id] ?? [];
+        const msg = list.find((m) => m.turnId === active && m.role === "assistant");
+        const replay = await call<TurnEvent[]>("chat:subscribe", { turnId: active, lastSeq: msg?.lastSeq ?? -1 });
+        for (const ev of replay) get().onTurnEvent(ev);
+      } else {
+        const list = get().messages[id] ?? [];
+        if (list.some((m) => m.status === "running")) {
+          set({ messages: { ...get().messages, [id]: list.map((m) => (m.status === "running" ? { ...m, status: "cancelled" } : m)) } });
+        }
       }
+    } catch (e) {
+      set({ messages: { ...get().messages, [id]: get().messages[id] ?? [] } });
+      get().toast(`Could not load chat: ${e instanceof Error ? e.message : String(e)}`, "error");
     }
   },
 

@@ -68,7 +68,7 @@ export function FreeModelsSection() {
       title="Free models"
       hint="The IDE runs OmniRoute on this computer: one private endpoint in front of dozens of free model providers. Set up picks the free models that answer right now and chains them, so when one hits a rate limit, goes down or stops mid-reply, the agent carries on with the next."
     >
-      <div className="card px-4 py-3" data-testid="omniroute-card">
+      <div className="card card-pad" data-testid="omniroute-card">
         <div className="flex items-center gap-3">
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2 text-[13.5px] font-semibold">
@@ -136,7 +136,7 @@ function FreeProviders({ v, busy, act }: { v: OmniRouteView; busy: boolean; act:
   const keyless = v.providers.filter((p) => p.keyless);
   const keyed = v.providers.filter((p) => !p.keyless);
   return (
-    <div className="card mt-3 px-4 py-3" data-testid="omniroute-providers">
+    <div className="card card-pad mt-3" data-testid="omniroute-providers">
       <div className="smallcaps mb-1">Free providers</div>
       <div className="mb-2 text-[11.5px] text-dim">
         No account: {keyless.length ? keyless.map((p) => p.name).join(", ") : "none"}. These drive public web playgrounds, so they are slow, can break without notice, and their terms may not allow
@@ -145,7 +145,7 @@ function FreeProviders({ v, busy, act }: { v: OmniRouteView; busy: boolean; act:
       {keyed.map((p) => {
         const conn = v.connections.find((c) => c.provider === p.id);
         return (
-          <div key={p.id} className="flex items-center gap-3 border-b border-line py-2 last:border-b-0" data-provider={p.id}>
+          <div key={p.id} className="list-row" data-provider={p.id}>
             <div className="min-w-0 flex-1">
               <div className="text-[12.5px] font-medium">{p.name}</div>
               {p.website && <div className="mono truncate text-[10.5px] text-faint">{p.website}</div>}
@@ -204,7 +204,7 @@ function FreeChain({ v, busy, act }: { v: OmniRouteView; busy: boolean; act: Act
   const others = v.models.filter((m) => !order.includes(m.id)).sort((a, b) => Number(b.ok) - Number(a.ok) || (a.latencyMs ?? 1e9) - (b.latencyMs ?? 1e9));
   const dirty = order.join(",") !== chainKey;
   return (
-    <div className="card mt-3 px-4 py-3" data-testid="omniroute-chain">
+    <div className="card card-pad mt-3" data-testid="omniroute-chain">
       <div className="flex items-center gap-2">
         <div className="smallcaps flex-1">Free model chain</div>
         <button className="btn btn-sm" disabled={busy} onClick={() => void act("probe", () => call("omniroute:probe", { models: [] }))}>
@@ -235,16 +235,18 @@ function FreeChain({ v, busy, act }: { v: OmniRouteView; busy: boolean; act: Act
           above (Gemini, Groq, OpenRouter, Mistral…).
         </div>
       )}
-      {order.map((id, i) => {
-        const m = byId.get(id);
-        return m ? (
-          <ModelLine key={id} m={m} index={i} onUp={() => setOrder(move(order, i, -1))} onDown={() => setOrder(move(order, i, 1))} onRemove={() => setOrder(order.filter((x) => x !== id))} />
-        ) : null;
-      })}
-      {others.length > 0 && <div className="smallcaps mb-1 mt-3">Other tested models</div>}
-      {others.map((m) => (
-        <ModelLine key={m.id} m={m} onAdd={() => setOrder([...order, m.id])} />
-      ))}
+      <div className="mt-2 max-h-[320px] overflow-y-auto rounded-md border border-stroke border-line px-2" data-testid="omniroute-model-list">
+        {order.map((id, i) => {
+          const m = byId.get(id);
+          return m ? (
+            <ModelLine key={id} m={m} index={i} onUp={() => setOrder(move(order, i, -1))} onDown={() => setOrder(move(order, i, 1))} onRemove={() => setOrder(order.filter((x) => x !== id))} />
+          ) : null;
+        })}
+        {others.length > 0 && <div className="smallcaps mb-1 mt-3">Other tested models</div>}
+        {others.map((m) => (
+          <ModelLine key={m.id} m={m} onAdd={() => setOrder([...order, m.id])} />
+        ))}
+      </div>
     </div>
   );
 }
@@ -252,7 +254,7 @@ function FreeChain({ v, busy, act }: { v: OmniRouteView; busy: boolean; act: Act
 function ModelLine({ m, index, onUp, onDown, onRemove, onAdd }: { m: OmniRouteModelView; index?: number; onUp?: () => void; onDown?: () => void; onRemove?: () => void; onAdd?: () => void }) {
   const result = m.ok === null ? <Pill>untested</Pill> : m.ok ? <Pill tone="ok">{((m.latencyMs ?? 0) / 1000).toFixed(1)} s</Pill> : <Pill tone="err">failed</Pill>;
   return (
-    <div className="flex items-center gap-3 border-b border-line py-2 last:border-b-0" data-chain-model={m.id}>
+    <div className="list-row" data-chain-model={m.id}>
       {index !== undefined && <span className="mono w-4 text-right text-[11px] text-faint">{index + 1}</span>}
       <div className="min-w-0 flex-1">
         <div className="truncate text-[12.5px] font-medium">{m.name}</div>
@@ -317,11 +319,11 @@ export function FailoverSection({ s }: { s: Settings }) {
       <Row label="First cooldown" hint="How long a failing model is skipped; doubles on repeated failures. A Retry-After from the server wins.">
         <Num value={f.cooldownSec} min={1} width={80} suffix="s" onChange={(n) => setF({ cooldownSec: n ?? 30 })} />
       </Row>
-      <div className="card mt-2 px-4 py-3" data-testid="fallback-chain">
+      <div className="card card-pad mt-2" data-testid="fallback-chain">
         <div className="smallcaps mb-1">Agent backups, in order</div>
         <div className="mb-1 text-[11.5px] text-dim">After {label(s.roles.agent)}.</div>
         {fallbacks.map((id, i) => (
-          <div key={id} className="flex items-center gap-3 border-b border-line py-2 last:border-b-0" data-fallback={id}>
+          <div key={id} className="list-row" data-fallback={id}>
             <span className="mono w-4 text-right text-[11px] text-faint">{i + 1}</span>
             <div className="min-w-0 flex-1 truncate text-[12.5px]">{label(id)}</div>
             <button className="iconbtn" title="Earlier" onClick={() => setFallbacks(move(fallbacks, i, -1))}>

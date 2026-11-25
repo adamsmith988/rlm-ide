@@ -300,7 +300,7 @@ export function Composer({ running, disabledReason }: { running: boolean; disabl
           <div className="p-2 pb-1">
             <input
               ref={searchRef}
-              className="h-8 w-full rounded-[10px] border border-line bg-bg px-3 text-[13px] outline-none placeholder:text-faint"
+              className="h-8 w-full rounded-sm border border-stroke border-line bg-bg px-3 text-[13px] outline-none placeholder:text-faint"
               placeholder="Search skills, context, chats..."
               value={slash ? slash.q : plusQuery}
               onChange={(e) => {
@@ -362,11 +362,11 @@ export function Composer({ running, disabledReason }: { running: boolean; disabl
           ))}
         </div>
       )}
-      <div className="rounded-[18px] border-[1.5px] border-line-strong bg-surface p-2 focus-within:border-ink">
+      <div className="rounded-lg border border-stroke-strong border-line-strong bg-surface p-2 focus-within:border-ink">
         {attachments.length > 0 && (
           <div className="flex flex-wrap gap-1.5 px-1 pb-1.5" data-testid="attachments">
             {attachments.map((a) => (
-              <div key={a.id} className="flex max-w-full items-center gap-2 rounded-full border-[1.5px] border-ink py-[2px] pl-[3px] pr-1 text-[11px]">
+              <div key={a.id} className="flex max-w-full items-center gap-2 rounded-full border border-stroke-strong border-ink py-[2px] pl-[3px] pr-1 text-[11px]">
                 {"image" in a && a.image ? <img src={a.image} alt="" className="h-6 w-9 rounded-full border border-line object-cover object-top" /> : <IPick size={14} />}
                 <span className="min-w-0 truncate">
                   {a.kind === "file" || a.kind === "image" ? (

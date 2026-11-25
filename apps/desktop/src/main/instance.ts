@@ -71,12 +71,40 @@ export class FolderLocks {
     return path.join(this.dir, `${folderKey(root, this.platform)}.json`);
   }
 
+  /** Drop lock files whose owner pid is gone (common after a crash or forced kill). */
+  sweepDead(): void {
+    mkdirSync(this.dir, { recursive: true });
+    for (const name of readdirSync(this.dir)) {
+      if (!name.endsWith(".json")) continue;
+      const f = path.join(this.dir, name);
+      try {
+        const other = JSON.parse(readFileSync(f, "utf8")) as { pid: number };
+        if (!other.pid || other.pid === process.pid) continue;
+        if (!isAlive(other.pid)) unlinkSync(f);
+      } catch {
+        try {
+          unlinkSync(f);
+        } catch {
+          /* ignore */
+        }
+      }
+    }
+  }
+
   /** Takes the folder for this process; returns the pid of another live copy that has it open instead. */
   acquire(root: string): number | null {
     const f = this.file(root);
     try {
       const other = JSON.parse(readFileSync(f, "utf8")) as { pid: number };
       if (other.pid !== process.pid && isAlive(other.pid)) return other.pid;
+      // Stale lock from a dead process — remove and take over.
+      if (other.pid !== process.pid) {
+        try {
+          unlinkSync(f);
+        } catch {
+          /* race */
+        }
+      }
     } catch {
       /* free, or a stale/corrupt lock */
     }

@@ -36,6 +36,17 @@ export function AgentPanel() {
     if (el && stick.current) el.scrollTop = el.scrollHeight;
   }, [messages]);
 
+  // Lazy-load transcript after paint so workspace chrome is not blocked (and avoid renderer OOM on huge chats).
+  useEffect(() => {
+    if (!chatId) return;
+    if (useApp.getState().messages[chatId]) return;
+    const t = window.setTimeout(() => {
+      if (useApp.getState().messages[chatId]) return;
+      void useApp.getState().selectChat(chatId);
+    }, 400);
+    return () => clearTimeout(t);
+  }, [chatId]);
+
   // If the final event of a turn was missed (reload, crashed host), stop showing it as running.
   useEffect(() => {
     if (!running || !chatId) return;
@@ -66,7 +77,7 @@ export function AgentPanel() {
     }
   };
   return (
-    <section className="flex h-full flex-col border-l border-line bg-bg">
+    <section className="agent-panel flex h-full flex-col border-l border-line bg-bg" data-testid="agent-panel">
       <div className="flex h-10 shrink-0 items-center gap-2 px-3">
         <span className="heading min-w-0 flex-1 truncate text-[16px]">{chat?.title ?? "Agent"}</span>
         <select
@@ -197,7 +208,7 @@ function UserMsg({ m }: { m: UiMessage }) {
         </button>
       </div>
       {split && (
-        <div className="max-w-[88%] rounded-[14px] border-[1.5px] border-ink bg-surface px-3 py-2 text-[12px]" data-testid="user-attachments">
+        <div className="max-w-[88%] rounded-md border border-stroke-strong border-ink bg-surface px-3 py-2 text-[12px]" data-testid="user-attachments">
           <Markdown text={split[1]!} previews={false} />
         </div>
       )}
@@ -234,7 +245,7 @@ function LiveActivity({ m }: { m: UiMessage }) {
   return (
     <div className="flex flex-col gap-1.5" data-testid="live-activity">
       {m.draft && (
-        <div className="overflow-hidden rounded-[12px] border-[1.5px] border-ink">
+        <div className="overflow-hidden rounded-md border border-stroke-strong border-ink">
           <div className="flex items-center gap-2 border-b border-line px-3 py-1.5 text-[11px]">
             <span className="pulse-dot" />
             <span className="font-medium">Writing code cell</span>
@@ -322,7 +333,7 @@ function SubComposer({ agent, disabled }: { agent: Extract<UiMessage["blocks"][n
     );
   };
   return (
-    <div className="mb-2 rounded-[14px] border border-line bg-surface p-2" data-testid="subchat">
+    <div className="mb-2 rounded-md border border-stroke border-line bg-surface p-2" data-testid="subchat">
       <div className="mb-1 flex items-center gap-2 px-1 text-[11px] text-dim">
         <span className="font-semibold text-ink">Sub-chat</span>
         <span className="min-w-0 flex-1 truncate">{agent.task}</span>
