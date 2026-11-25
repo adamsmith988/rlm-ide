@@ -253,7 +253,7 @@ export function spawnMcpProcess(command: string, args: string[], extraEnv: Recor
 - `packages/contracts/src/mcp.ts`
 - `docs/mcp-dogfood.md` (چک‌لیست کاتالوگ و فاز پلاگین)
 
-مسیر زنده همان `McpHub` و `SkillsMcpSection` است. `tsc` چون `include` آن `src` است، `plugin_host.ts` و `McpSection.tsx` را هم می‌بیند.
+مسیر زنده همان `McpHub` و `SkillsMcpSection` است. `apps/desktop/tsconfig.json` این سه فایل را از `tsc` کنار می‌گذارد، چون `plugin_host.ts` به پکیج نبودِ `@rlm/plugin-api` وصل است و دو تای دیگر نوع exportنشده می‌خواهند. خود فایل‌ها در مخزن مانده‌اند.
 
 ## قطع حلقهٔ استدلال
 
@@ -329,7 +329,7 @@ class FsGuard:
 
 `packages/adapters/src/llm/anthropic.ts` کلاس `AnthropicChat` است. تفاوتش با آداپتر OpenAI-compatible در بالای همان فایل آمده: هدر `x-api-key` و `anthropic-version`، فیلد `system` جدا از پیام‌ها، `max_tokens` اجباری، و SSE با رویدادهای `content_block_delta`. thinking به‌صورت بلوک جدا درخواست نمی‌شود.
 
-`packages/adapters/src/llm/net.ts` سقف `max_tokens` را از خطای سرور یاد می‌گیرد و در درخواست بعدی پایین می‌آورد. `providers.test.ts` شکل سیم Anthropic و روتر را با یک سرور HTTP محلی می‌سنجد. `AnthropicChat` از `packages/adapters/src/index.ts` export نشده؛ تست آن را از همان barrel می‌خواهد.
+`packages/adapters/src/llm/net.ts` سقف `max_tokens` را از خطای سرور یاد می‌گیرد و در درخواست بعدی پایین می‌آورد. `providers.test.ts` شکل سیم Anthropic و روتر را با یک سرور HTTP محلی می‌سنجد. `AnthropicChat` و تابع‌های `net.ts` از `packages/adapters/src/index.ts` export می‌شوند تا همان تست به barrel وصل شود. کلید داخل تست مقدار ساختگی `sk-test-…` است.
 
 ### Ollama
 
@@ -409,7 +409,9 @@ const MODES: Array<{ id: ModeId; label: string; hint: string; preface: string; c
 
 ## هارنس eval
 
-`evals/lib/app.mjs` می‌تواند به‌جای Electron سورس، یک exe بسته‌شده را با CDP بالا بیاورد، و روی ویندوز موقع توقف `taskkill /T` می‌زند تا پروسه‌های کمکی Electron نمانند.
+`evals/lib/app.mjs` می‌تواند به‌جای Electron سورس، یک exe بسته‌شده را با CDP بالا بیاورد، و روی ویندوز فقط درخت پروسهٔ همان آزمون را با `taskkill /T` می‌بندد.
+
+مسیر پوشه و exe از کنار مخزن حل می‌شود (`RLM_DOGFOOD_WS`، `RLM_EXE`) و نام کاربر داخل اسکریپت نیست. سرور MCP از `npm root -g` یا `RLM_MCP_MEMORY` / `RLM_MCP_FILESYSTEM` پیدا می‌شود. `pipeline-e2e-live.mjs` و `glm-live-smoke.mjs` پروفایل واقعی را باز می‌کنند، جایی که کلید مدل رمز شده است، و بدون `RLM_ALLOW_REAL_PROFILE=1` خارج می‌شوند. هیچ‌کدام `electron.exe` را سراسری نمی‌بندند. `mcp-skills-pipeline.mjs` پروفایل جدا دارد و IDE نصب‌شده را فقط با `RLM_REOPEN=1` دوباره باز می‌کند.
 
 اسکریپت‌های جدید، هر کدام یک سناریو:
 
@@ -426,7 +428,8 @@ const MODES: Array<{ id: ModeId; label: string; hint: string; preface: string; c
 | `evals/bge-m3-check.mjs` | embedder |
 | `evals/frognano-cpu.mjs` / `frognano-speed.mjs` | مدل داخلی روی CPU |
 | `evals/llama-download.mjs` | دانلود llama.cpp |
-| `evals/tmp-monitor-*.py` و `tmp-dump-stall-turn.py` | مانیتور همان نوبتی که در حلقهٔ استدلال مانده بود |
+
+مانیتورهای یک‌بارمصرف `evals/tmp-monitor-*.py` در تاریخچه ماندند و بعد حذف شدند. شناسهٔ یک نوبت واقعی و پایگاه دادهٔ پروفایل کاربر را باز می‌کردند.
 
 ## آزمون زندهٔ ۲۳ نوامبر ۲۰۲۶
 
