@@ -1,9 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { OmniRouteModelView, OmniRouteView, Settings } from "@rlm/contracts";
 import { api, call, errText } from "../../api";
 import { useApp } from "../../store";
 import { IArrowDown, IArrowUp, ITrash } from "../../ui/icons";
-import { Num, Row, Section, Select, Toggle } from "./fields";
+import { ListFilter, matchQuery, Num, Row, Section, Select, Toggle } from "./fields";
 
 function useOmniRoute(): OmniRouteView | null {
   const [s, set] = useState<OmniRouteView | null>(null);
@@ -133,8 +133,12 @@ type Act = (label: string, fn: () => Promise<unknown>, done?: string) => Promise
 
 function FreeProviders({ v, busy, act }: { v: OmniRouteView; busy: boolean; act: Act }) {
   const [keys, setKeys] = useState<Record<string, string>>({});
+  const [q, setQ] = useState("");
   const keyless = v.providers.filter((p) => p.keyless);
-  const keyed = v.providers.filter((p) => !p.keyless);
+  const keyed = useMemo(
+    () => v.providers.filter((p) => !p.keyless && matchQuery(q, p.name, p.id, p.website)),
+    [v.providers, q],
+  );
   return (
     <div className="card card-pad mt-3" data-testid="omniroute-providers">
       <div className="smallcaps mb-1">Free providers</div>
@@ -142,55 +146,59 @@ function FreeProviders({ v, busy, act }: { v: OmniRouteView; busy: boolean; act:
         No account: {keyless.length ? keyless.map((p) => p.name).join(", ") : "none"}. These drive public web playgrounds, so they are slow, can break without notice, and their terms may not allow
         automated use. A free key from one of the providers below is faster and more dependable; each key is handed to the gateway and kept there, encrypted.
       </div>
-      {keyed.map((p) => {
-        const conn = v.connections.find((c) => c.provider === p.id);
-        return (
-          <div key={p.id} className="list-row" data-provider={p.id}>
-            <div className="min-w-0 flex-1">
-              <div className="text-[12.5px] font-medium">{p.name}</div>
-              {p.website && <div className="mono truncate text-[10.5px] text-faint">{p.website}</div>}
+      <ListFilter value={q} onChange={setQ} placeholder="Search providers…" count={keyed.length} />
+      <div className="max-h-[280px] overflow-y-auto rounded-md border border-stroke border-line px-2" data-testid="omniroute-provider-list">
+        {keyed.map((p) => {
+          const conn = v.connections.find((c) => c.provider === p.id);
+          return (
+            <div key={p.id} className="list-row" data-provider={p.id}>
+              <div className="min-w-0 flex-1">
+                <div className="text-[12.5px] font-medium">{p.name}</div>
+                {p.website && <div className="mono truncate text-[10.5px] text-faint">{p.website}</div>}
+              </div>
+              {conn ? (
+                <>
+                  <Pill tone={conn.active && conn.status !== "error" ? "ok" : "err"}>{conn.lastError ? "error" : "connected"}</Pill>
+                  <button className="iconbtn" title="Disconnect" disabled={busy} onClick={() => void act("disc", () => call("omniroute:disconnect", { connectionId: conn.id }))}>
+                    <ITrash size={14} />
+                  </button>
+                </>
+              ) : (
+                <>
+                  <input
+                    className="input mono"
+                    style={{ width: 200 }}
+                    type="password"
+                    placeholder="free API key"
+                    value={keys[p.id] ?? ""}
+                    onChange={(e) => setKeys({ ...keys, [p.id]: e.target.value })}
+                  />
+                  <button
+                    className="btn btn-sm"
+                    disabled={busy || !(keys[p.id] ?? "").trim()}
+                    onClick={() =>
+                      void act(
+                        "conn",
+                        async () => {
+                          await call("omniroute:connect", {
+                            provider: p.id,
+                            key: keys[p.id]!.trim(),
+                          });
+                          setKeys({ ...keys, [p.id]: "" });
+                        },
+                        `${p.name} connected. Run Set up again to use it.`,
+                      )
+                    }
+                  >
+                    Connect
+                  </button>
+                </>
+              )}
             </div>
-            {conn ? (
-              <>
-                <Pill tone={conn.active && conn.status !== "error" ? "ok" : "err"}>{conn.lastError ? "error" : "connected"}</Pill>
-                <button className="iconbtn" title="Disconnect" disabled={busy} onClick={() => void act("disc", () => call("omniroute:disconnect", { connectionId: conn.id }))}>
-                  <ITrash size={14} />
-                </button>
-              </>
-            ) : (
-              <>
-                <input
-                  className="input mono"
-                  style={{ width: 200 }}
-                  type="password"
-                  placeholder="free API key"
-                  value={keys[p.id] ?? ""}
-                  onChange={(e) => setKeys({ ...keys, [p.id]: e.target.value })}
-                />
-                <button
-                  className="btn btn-sm"
-                  disabled={busy || !(keys[p.id] ?? "").trim()}
-                  onClick={() =>
-                    void act(
-                      "conn",
-                      async () => {
-                        await call("omniroute:connect", {
-                          provider: p.id,
-                          key: keys[p.id]!.trim(),
-                        });
-                        setKeys({ ...keys, [p.id]: "" });
-                      },
-                      `${p.name} connected. Run Set up again to use it.`,
-                    )
-                  }
-                >
-                  Connect
-                </button>
-              </>
-            )}
-          </div>
-        );
-      })}
+          );
+        })}
+        {!keyed.length && <div className="px-1 py-3 text-[12px] text-faint">{q.trim() ? "No providers match this search." : "No providers."}</div>}
+      </div>
     </div>
   );
 }
@@ -198,10 +206,18 @@ function FreeProviders({ v, busy, act }: { v: OmniRouteView; busy: boolean; act:
 function FreeChain({ v, busy, act }: { v: OmniRouteView; busy: boolean; act: Act }) {
   const chain = v.models.filter((m) => m.chainIndex !== null).sort((a, b) => a.chainIndex! - b.chainIndex!);
   const [order, setOrder] = useState<string[]>(chain.map((m) => m.id));
+  const [q, setQ] = useState("");
   const chainKey = chain.map((m) => m.id).join(",");
   useEffect(() => setOrder(chainKey ? chainKey.split(",") : []), [chainKey]);
   const byId = new Map(v.models.map((m) => [m.id, m]));
-  const others = v.models.filter((m) => !order.includes(m.id)).sort((a, b) => Number(b.ok) - Number(a.ok) || (a.latencyMs ?? 1e9) - (b.latencyMs ?? 1e9));
+  const matchModel = (m: OmniRouteModelView) => matchQuery(q, m.name, m.id, m.error);
+  const orderFiltered = order.filter((id) => {
+    const m = byId.get(id);
+    return m ? matchModel(m) : false;
+  });
+  const others = v.models
+    .filter((m) => !order.includes(m.id) && matchModel(m))
+    .sort((a, b) => Number(b.ok) - Number(a.ok) || (a.latencyMs ?? 1e9) - (b.latencyMs ?? 1e9));
   const dirty = order.join(",") !== chainKey;
   return (
     <div className="card card-pad mt-3" data-testid="omniroute-chain">
@@ -235,17 +251,22 @@ function FreeChain({ v, busy, act }: { v: OmniRouteView; busy: boolean; act: Act
           above (Gemini, Groq, OpenRouter, Mistral…).
         </div>
       )}
-      <div className="mt-2 max-h-[320px] overflow-y-auto rounded-md border border-stroke border-line px-2" data-testid="omniroute-model-list">
-        {order.map((id, i) => {
-          const m = byId.get(id);
-          return m ? (
+      <div className="mt-2">
+        <ListFilter value={q} onChange={setQ} placeholder="Search free models…" count={orderFiltered.length + others.length} />
+      </div>
+      <div className="max-h-[320px] overflow-y-auto rounded-md border border-stroke border-line px-2" data-testid="omniroute-model-list">
+        {orderFiltered.map((id) => {
+          const m = byId.get(id)!;
+          const i = order.indexOf(id);
+          return (
             <ModelLine key={id} m={m} index={i} onUp={() => setOrder(move(order, i, -1))} onDown={() => setOrder(move(order, i, 1))} onRemove={() => setOrder(order.filter((x) => x !== id))} />
-          ) : null;
+          );
         })}
         {others.length > 0 && <div className="smallcaps mb-1 mt-3">Other tested models</div>}
         {others.map((m) => (
           <ModelLine key={m.id} m={m} onAdd={() => setOrder([...order, m.id])} />
         ))}
+        {!orderFiltered.length && !others.length && <div className="px-1 py-3 text-[12px] text-faint">{q.trim() ? "No models match this search." : "No models yet. Run Set up or Test models."}</div>}
       </div>
     </div>
   );
