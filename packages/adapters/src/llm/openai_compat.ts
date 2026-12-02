@@ -1,11 +1,19 @@
 import { ContextOverflowError, type ChatChunk, type ChatModelPort, type ChatRequest, type EmbeddingPort } from "@rlm/core";
 import { foldSystemPrompt } from "@rlm/contracts";
+import { learnMaxTokensCap, maxTokensCapFor, parseMaxTokensCap, sanitizeMaxTokens } from "./net";
 import { ThinkSplitter } from "./think";
 
 const OVERFLOW_RE = /context.length|maximum context|too many tokens|context_length_exceeded|prompt is too long|exceeds the (model'?s )?context|input.*too long/i;
 /** Input limits that gateways relay with other statuses (DuckDuckGo's arrives as a 429, Cloudflare's as a 502).
  * Narrow on purpose: a rate limit that mentions tokens per minute must stay a rate limit. */
 export const INPUT_LIMIT_RE = /ERR_INPUT_LIMIT|prompt (is )?too long \(max \d+|context_length_exceeded|maximum context length/i;
+
+export type CompatQuirks = {
+  maxTokensField?: "max_tokens" | "max_completion_tokens";
+  streamUsage?: boolean;
+  temperature?: "omit" | "one";
+  thinkingOff?: "zai-object";
+};
 
 export interface OpenAICompatConfig {
   baseUrl: string;
@@ -15,6 +23,9 @@ export interface OpenAICompatConfig {
   stallMs?: number;
   /** Send the system prompt inside the first user message (the server drops the system role). */
   systemAsUser?: boolean;
+  quirks?: CompatQuirks;
+  /** Force thinking on/off regardless of the request flag. */
+  thinkingOverride?: "on" | "off";
 }
 
 /** Aborts `ctl` when `touch()` isn't called for `ms`; the reason names the stall. */
@@ -94,16 +105,30 @@ export class OpenAICompatChat implements ChatModelPort {
   ) {}
 
   async *stream(req: ChatRequest): AsyncIterable<ChatChunk> {
-    const body: Record<string, unknown> = {
-      model: this.cfg.model,
-      messages: this.cfg.systemAsUser ? foldSystemPrompt(req.messages) : req.messages,
-      max_tokens: req.maxTokens,
-      temperature: req.temperature ?? 0.3,
-      stream: true,
-      stream_options: { include_usage: true },
+    const quirks = this.cfg.quirks ?? {};
+    const capKey = `${this.cfg.baseUrl}|${this.cfg.model}`;
+    let maxTokens = sanitizeMaxTokens(req.maxTokens, maxTokensCapFor(capKey));
+
+    const buildBody = (): Record<string, unknown> => {
+      const body: Record<string, unknown> = {
+        model: this.cfg.model,
+        messages: this.cfg.systemAsUser ? foldSystemPrompt(req.messages) : req.messages,
+        stream: true,
+      };
+      const field = quirks.maxTokensField ?? "max_tokens";
+      if (maxTokens !== null) body[field] = maxTokens;
+      if (quirks.temperature === "one") body.temperature = 1;
+      else if (quirks.temperature !== "omit") body.temperature = req.temperature ?? 0.3;
+      if (quirks.streamUsage !== false) body.stream_options = { include_usage: true };
+      if (req.stop?.length) body.stop = req.stop;
+      const thinkingOff = this.cfg.thinkingOverride === "off" || (this.cfg.thinkingOverride !== "on" && req.enableThinking === false);
+      if (thinkingOff) {
+        if (quirks.thinkingOff === "zai-object") body.thinking = { type: "disabled" };
+        else body.chat_template_kwargs = { enable_thinking: false };
+      }
+      return body;
     };
-    if (req.stop?.length) body.stop = req.stop;
-    if (req.enableThinking === false) body.chat_template_kwargs = { enable_thinking: false };
+
     const ctl = new AbortController();
     const onAbort = () => ctl.abort(req.signal?.reason);
     if (req.signal?.aborted) onAbort();
@@ -111,18 +136,28 @@ export class OpenAICompatChat implements ChatModelPort {
     const guard = stallGuard(ctl, this.cfg.stallMs, `model request to ${this.cfg.baseUrl}`);
     const stalled = (e: unknown) => (ctl.signal.aborted && !req.signal?.aborted && ctl.signal.reason instanceof Error ? ctl.signal.reason : e);
     try {
-      let res: Response;
-      try {
-        res = await post(this.cfg, "/chat/completions", body, ctl.signal);
-      } catch (e) {
-        throw stalled(e);
-      }
-      if (!res.ok || !res.body) {
+      let res: Response | undefined;
+      for (let attempt = 0; ; attempt++) {
+        try {
+          res = await post(this.cfg, "/chat/completions", buildBody(), ctl.signal);
+        } catch (e) {
+          throw stalled(e);
+        }
+        if (res.ok && res.body) break;
         const text = await res.text().catch(() => "");
-        if (((res.status === 400 || res.status === 413) && OVERFLOW_RE.test(text)) || INPUT_LIMIT_RE.test(text)) throw new ContextOverflowError(redactKey(text, this.cfg.apiKey).slice(0, 500));
+        if (((res.status === 400 || res.status === 413) && OVERFLOW_RE.test(text)) || INPUT_LIMIT_RE.test(text)) {
+          throw new ContextOverflowError(redactKey(text, this.cfg.apiKey).slice(0, 500));
+        }
+        if (attempt === 0 && res.status === 400) {
+          const cap = parseMaxTokensCap(text);
+          if (cap !== null && maxTokens !== null && cap < maxTokens) {
+            maxTokens = learnMaxTokensCap(capKey, cap, maxTokens);
+            continue;
+          }
+        }
         throw httpError("model request", res.status, text, this.cfg, res.headers.get("retry-after"));
       }
-      yield* this.parse(res.body.getReader(), guard.touch, stalled);
+      yield* this.parse(res!.body!.getReader(), guard.touch, stalled);
     } finally {
       guard.done();
       req.signal?.removeEventListener("abort", onAbort);

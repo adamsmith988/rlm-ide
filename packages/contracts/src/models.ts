@@ -14,6 +14,8 @@ export const ProviderConfig = z.object({
   hasKey: z.boolean().default(false),
   /** Set when the IDE runs this provider's server itself. */
   managed: z.enum(["omniroute"]).optional(),
+  /** Wire protocol for openai_compat providers. Default OpenAI chat completions. */
+  protocol: z.enum(["openai-chat", "anthropic-messages"]).optional(),
 });
 export type ProviderConfig = z.infer<typeof ProviderConfig>;
 

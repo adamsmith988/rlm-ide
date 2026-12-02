@@ -250,7 +250,10 @@ describe("router protocol selection", () => {
 
   it("lists provider models for the picker", async () => {
     const r = routerWith("openai-chat", defaultSettings());
-    await expect(r.listProviderModels("px")).resolves.toEqual(["glm-4.6", "gpt-4.1-mini"]);
+    await expect(r.listProviderModels("px")).resolves.toEqual([
+      { id: "glm-4.6", contextLength: null },
+      { id: "gpt-4.1-mini", contextLength: null },
+    ]);
   });
 });
 

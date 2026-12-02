@@ -1,6 +1,7 @@
 import { OMNIROUTE_AUTO_MODEL_ID, type ModelConfig, type ProviderConfig, type Settings } from "@rlm/contracts";
 import type { ChatModelPort, EmbeddingPort, ModelCatalogPort, ModelLimitsInfo, ModelRouterPort } from "@rlm/core";
-import { detectOpenAICompatLimits, OpenAICompatChat, OpenAICompatEmbed, type OpenAICompatConfig } from "./openai_compat";
+import { AnthropicChat, listAnthropicModels } from "./anthropic";
+import { detectOpenAICompatLimits, headers, OpenAICompatChat, OpenAICompatEmbed, type OpenAICompatConfig } from "./openai_compat";
 import { FailoverChat, ModelHealth } from "./failover";
 import { isOllama, OllamaChat, ollamaPlan, type OllamaPlan } from "./ollama";
 
@@ -108,7 +109,9 @@ export class ProviderRouter implements ModelRouterPort, ModelCatalogPort {
     let port: ChatModelPort;
     const cfg = provider.kind === "local_onnx" ? null : this.apiConfig(model, provider);
     if (!cfg) port = this.d.localChat(model);
-    else if (await isOllama(cfg.baseUrl, cfg.apiKey)) port = new OllamaChat(model.id, cfg, () => this.ollamaPlan(model, cfg));
+    else if (provider.protocol === "anthropic-messages") {
+      port = new AnthropicChat(model.id, { baseUrl: provider.baseUrl, apiKey: this.d.apiKey(provider.id), model: model.name, stallMs: cfg.stallMs });
+    } else if (await isOllama(cfg.baseUrl, cfg.apiKey)) port = new OllamaChat(model.id, cfg, () => this.ollamaPlan(model, cfg));
     else port = new OpenAICompatChat(model.id, cfg);
     this.chatCache.set(id, port);
     return port;
@@ -128,9 +131,39 @@ export class ProviderRouter implements ModelRouterPort, ModelCatalogPort {
     if (model.kind !== "embed") throw new Error(`Model '${id}' is a chat model, not an embedding model.`);
     let port: EmbeddingPort | null;
     if (provider.kind === "local_onnx") port = await this.d.localEmbed(model);
-    else port = new OpenAICompatEmbed(this.apiConfig(model, provider), model.dim ?? 1024);
+    else if (provider.protocol === "anthropic-messages") {
+      throw new Error(`Provider '${provider.id}' uses the Anthropic messages protocol and has no embeddings API.`);
+    } else port = new OpenAICompatEmbed(this.apiConfig(model, provider), model.dim ?? 1024);
     if (port) this.embedCache.set(id, port);
     return port;
+  }
+
+  /** Models a provider lists for the Settings picker (OpenAI-compat `/models` or Anthropic). */
+  async listProviderModels(providerId: string): Promise<Array<{ id: string; contextLength: number | null }>> {
+    const s = this.d.settings();
+    const provider = s.providers.find((p) => p.id === providerId);
+    if (!provider) throw new Error(`Provider '${providerId}' is missing.`);
+    if (provider.kind === "local_onnx") return [];
+    const key = this.d.apiKey(provider.id);
+    if (provider.protocol === "anthropic-messages") {
+      const ids = await listAnthropicModels({ baseUrl: provider.baseUrl, apiKey: key, model: "" });
+      return ids.map((id) => ({ id, contextLength: null }));
+    }
+    const base = provider.baseUrl.replace(/\/+$/, "");
+    const res = await fetch(`${base}/models`, { headers: headers(key), signal: AbortSignal.timeout(10000) });
+    if (!res.ok) throw new Error(`model listing failed (${res.status})`);
+    const j = (await res.json()) as { data?: Array<Record<string, unknown>> };
+    return (j.data ?? [])
+      .map((m) => {
+        const id = String(m.id ?? "").trim();
+        if (!id) return null;
+        const top = m.top_provider as Record<string, unknown> | undefined;
+        const meta = m.meta as Record<string, unknown> | undefined;
+        const ctx = Number(m.max_model_len ?? m.context_length ?? m.context_window ?? top?.context_length ?? meta?.n_ctx ?? 0) || null;
+        return { id, contextLength: ctx };
+      })
+      .filter((m): m is { id: string; contextLength: number | null } => !!m)
+      .sort((a, b) => a.id.localeCompare(b.id));
   }
 
   async limits(requested: string): Promise<ModelLimitsInfo> {
