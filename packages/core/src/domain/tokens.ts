@@ -3,9 +3,18 @@ import { CHARS_PER_TOKEN } from "@rlm/contracts";
 /** Per-message framing overhead of chat templates (role markers, separators). */
 const MESSAGE_OVERHEAD_TOKENS = 6;
 
+/** Relative density vs Latin: Persian/Arabic denser, CJK denser still. */
+function charWeight(code: number): number {
+  if (code >= 0x4e00 && code <= 0x9fff) return 2.5;
+  if ((code >= 0x0600 && code <= 0x06ff) || (code >= 0xfb50 && code <= 0xfdff) || (code >= 0xfe70 && code <= 0xfeff)) return 1.5;
+  return 1;
+}
+
 export function estimateTokens(text: string): number {
   if (!text) return 0;
-  return Math.ceil(text.length / CHARS_PER_TOKEN);
+  let units = 0;
+  for (const ch of text) units += charWeight(ch.codePointAt(0)!);
+  return Math.ceil(units / CHARS_PER_TOKEN);
 }
 
 /** Characters that `estimateTokens` counts as at most `tokens`. */
