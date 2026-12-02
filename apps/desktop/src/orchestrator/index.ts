@@ -440,9 +440,13 @@ const methods: Record<string, Handler> = {
     const chat = await router!.chatFor(id);
     const t0 = Date.now();
     let text = "";
+    let thought = "";
     let first = 0;
     try {
-      for await (const c of chat.stream({ messages: [{ role: "user", content: "Reply with the single word: ready" }], maxTokens: 64, enableThinking: false, temperature: 0, signal })) {
+      // Thinking models (qwen3-vl and similar) spend the first ~100 tokens in the thinking
+      // channel. A 64-token cap ends before any visible reply, so the test looks empty.
+      for await (const c of chat.stream({ messages: [{ role: "user", content: "Reply with the single word: ready" }], maxTokens: 256, enableThinking: false, temperature: 0, signal })) {
+        if (c.type === "thinking") thought += c.text;
         if (c.type === "text") {
           if (!first) first = Date.now() - t0;
           text += c.text;
@@ -452,7 +456,11 @@ const methods: Record<string, Handler> = {
       if (signal.aborted) throw new Error(`no complete reply within ${Math.round((Date.now() - t0) / 1000)} s${first ? ` (first token after ${first} ms)` : " (no tokens yet; the server may still be loading the model)"}`);
       throw e;
     }
-    return { ok: true, detail: `"${text.trim().slice(0, 60)}" (first token ${first} ms, total ${Date.now() - t0} ms)` };
+    const visible = text.trim();
+    if (!visible) {
+      return { ok: false, detail: thought.trim() ? "the model only returned thinking and no answer; raise the output limit or turn thinking off in the model" : "the model returned an empty reply" };
+    }
+    return { ok: true, detail: `"${visible.slice(0, 60)}" (first token ${first} ms, total ${Date.now() - t0} ms)` };
   },
 };
 
