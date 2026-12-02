@@ -437,7 +437,17 @@ describe("fixing code by editing, not rewriting", () => {
     const notices: string[] = [];
     const ctx = { workspaceRoot: ws, turnId: "t", chatId: "c", signal: new AbortController().signal, notice: (t: string) => notices.push(t) };
     const run = createBuiltinTools({ processes: new ProcessManager(), shellTimeoutSec: () => 30, editorState: () => ({}), searchSession: async () => [] }).find((t) => t.descriptor.id === "shell.run")!;
-    const r = (await run.run({ command: `${process.env.RLM_PYTHON || "python3"} boom.py` }, ctx)) as { exit_code: number; hint?: string };
+    // Skip Windows Store python3 stubs the same way the kernel resolver does.
+    const candidates = [process.env.RLM_PYTHON, "python3", "python"].filter((c): c is string => !!c);
+    let py = candidates[0]!;
+    for (const c of candidates) {
+      const probe = (await run.run({ command: `${c} --version` }, ctx)) as { exit_code: number };
+      if (probe.exit_code === 0) {
+        py = c;
+        break;
+      }
+    }
+    const r = (await run.run({ command: `${py} boom.py` }, ctx)) as { exit_code: number; hint?: string };
     expect(r.exit_code).not.toBe(0);
     expect(r.hint).toMatch(/boom\.py line 2/);
     expect(notices[0]).toMatch(/fs\.edit_file/);

@@ -205,7 +205,8 @@ describe("RLM engine end to end (scripted model, real kernel + tools)", () => {
     );
     const ev = await h.run(chat.id, "check rerun");
     const out = ev.filter((e) => e.type === "cell_output").map((e) => (e as { text: string }).text).join("");
-    expect(out).toContain("one two");
+    // Windows PowerShell `cat` (Get-Content) emits CRLF lines; normalize before the join check.
+    expect(out.replace(/\r/g, "").replace(/\s+/g, " ").trim()).toContain("one two");
   });
 
   it("after edits, asks the model once to check its work against the request", async () => {
