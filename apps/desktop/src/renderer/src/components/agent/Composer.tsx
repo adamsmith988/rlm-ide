@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { agentPickerModels } from "@rlm/contracts";
-import { call } from "../../api";
+import { call, reportFailure } from "../../api";
 import { selectAgentModel } from "../../models";
 import { useApp } from "../../store";
 import { IAsk, IBug, IChevron, IClose, ICube, INodes, IPaperclip, IPick, IPlan, IPlug, IPlus, ISend, IStop } from "../../ui/icons";
@@ -8,7 +8,10 @@ import { IAsk, IBug, IChevron, IClose, ICube, INodes, IPaperclip, IPick, IPlan, 
 let fileCache: { at: number; files: string[] } | null = null;
 async function listFiles(): Promise<string[]> {
   if (fileCache && Date.now() - fileCache.at < 15000) return fileCache.files;
-  const files = await call<string[]>("fs:listFiles", { limit: 20000 }).catch(() => []);
+  const files = await call<string[]>("fs:listFiles", { limit: 20000 }).catch((e) => {
+    reportFailure("list files", e, { toast: false });
+    return [] as string[];
+  });
   fileCache = { at: Date.now(), files };
   return files;
 }
@@ -64,7 +67,10 @@ export function Composer({ running, disabledReason }: { running: boolean; disabl
     if (!menuOpen) return;
     void call<SkillRow[]>("skills:list", {})
       .then(setSkillCatalog)
-      .catch(() => setSkillCatalog([]));
+      .catch((e) => {
+        reportFailure("skills list", e, { toast: false });
+        setSkillCatalog([]);
+      });
   }, [menuOpen, settings?.skills]);
   useEffect(() => {
     if (plus) searchRef.current?.focus();
@@ -93,7 +99,10 @@ export function Composer({ running, disabledReason }: { running: boolean; disabl
     const picked = await call<Array<{ kind: "image" | "file"; name: string; path: string; image?: string; text?: string }>>("dialog:openFiles", {
       images,
       title: images ? "Attach images" : "Attach files",
-    }).catch(() => []);
+    }).catch((e) => {
+      reportFailure("attach files", e);
+      return [];
+    });
     for (const f of picked) {
       if (f.kind === "image" && f.image) attach({ id: `a${++attachSeq}`, kind: "image", name: f.name, path: f.path, image: f.image });
       else if (f.kind === "file" && f.text !== undefined) attach({ id: `a${++attachSeq}`, kind: "file", name: f.name, path: f.path, text: f.text });

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import type { DirEntry, GitFileStatus } from "@rlm/contracts";
-import { call, errText } from "../api";
+import { call, errText, reportFailure } from "../api";
 import { useApp } from "../store";
 import { IChevron, IClose, IFile, IFolder, IPlus, IRefresh } from "../ui/icons";
 
@@ -16,8 +16,11 @@ export function Explorer() {
       return;
     }
     void call<GitFileStatus[]>("git:status", {})
-      .then((files) => setGit(new Map(files.map((f) => [f.path.replace(/\\/g, "/"), f.code]))))
-      .catch(() => setGit(new Map()));
+      .then((files) => setGit(new Map((Array.isArray(files) ? files : []).map((f) => [f.path.replace(/\\/g, "/"), f.code]))))
+      .catch((e) => {
+        reportFailure("explorer git", e, { toast: false });
+        setGit(new Map());
+      });
   }, [treeVersion, workspace?.root, showGit]);
   return (
     <div className="flex h-full flex-col">

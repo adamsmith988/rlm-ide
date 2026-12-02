@@ -34,6 +34,8 @@ interface Toast {
   id: number;
   text: string;
   tone: "info" | "error";
+  /** Error toasts stay until dismissed; info auto-clears. */
+  sticky?: boolean;
 }
 
 export interface AppState {
@@ -74,6 +76,7 @@ export interface AppState {
   attach(a: Attachment): void;
   detach(id: string): void;
   toast(text: string, tone?: "info" | "error"): void;
+  dismissToast(id: number): void;
   loadSettings(): Promise<void>;
   updateSettings(patch: Record<string, unknown>): Promise<void>;
   openWorkspace(root: string): Promise<void>;
@@ -195,8 +198,15 @@ export const useApp = create<AppState>((set, get) => ({
 
   toast(text, tone = "info") {
     const id = ++toastId;
-    set({ toasts: [...get().toasts, { id, text, tone }] });
-    setTimeout(() => set({ toasts: get().toasts.filter((t) => t.id !== id) }), tone === "error" ? 7000 : 3500);
+    const sticky = tone === "error";
+    set({ toasts: [...get().toasts, { id, text, tone, sticky }] });
+    if (!sticky) {
+      setTimeout(() => set({ toasts: get().toasts.filter((t) => t.id !== id) }), 3500);
+    }
+  },
+
+  dismissToast(id) {
+    set({ toasts: get().toasts.filter((t) => t.id !== id) });
   },
 
   async loadSettings() {
@@ -340,7 +350,9 @@ export const useApp = create<AppState>((set, get) => ({
     try {
       await call("fs:writeFile", { path: t.path, content: t.content });
       set({ tabs: get().tabs.map((x) => (x.id === id ? { ...x, saved: x.content } : x)) });
-      void call("history:snapshot", { path: t.path, content: t.content }).catch(() => {});
+      void call("history:snapshot", { path: t.path, content: t.content }).catch((e) => {
+        void import("./api").then(({ reportFailure }) => reportFailure("local history", e, { toast: false }));
+      });
       void get().refreshGit();
     } catch (e) {
       get().toast(errText(e), "error");
@@ -474,7 +486,10 @@ export const useApp = create<AppState>((set, get) => ({
   },
 
   async loadBoard(chatId) {
-    const b = await call<TaskBoardView | null>("task:board", { chatId }).catch(() => null);
+    const b = await call<TaskBoardView | null>("task:board", { chatId }).catch((e) => {
+      void import("./api").then(({ reportFailure }) => reportFailure("task board", e, { toast: false }));
+      return null;
+    });
     set({ boards: { ...get().boards, [chatId]: b } });
   },
 
