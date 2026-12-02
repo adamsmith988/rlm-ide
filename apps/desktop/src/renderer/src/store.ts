@@ -2,6 +2,7 @@ import { create } from "zustand";
 import type { BrowserState, ChatSummary, OrchestratorStatus, Settings, StoredMessage, TaskBoardView, TurnEvent } from "@rlm/contracts";
 import { call, errText } from "./api";
 import { applyEvent, settleApprovals, type ContextUsage, type UiMessage } from "./chat/model";
+import { notifyPinnedAgentTerminal } from "./components/terminal/terminalBus";
 
 /** Last segment of an absolute folder path (Windows or POSIX separators). */
 export const baseName = (p: string): string => p.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || p;
@@ -457,6 +458,15 @@ export const useApp = create<AppState>((set, get) => ({
         patch.agentLog = `${get().agentLog}${line}`.slice(-40000);
         patch.bottom = true;
         patch.bottomTab = "output";
+        const notice =
+          ev.type === "code_cell"
+            ? `code cell${ev.agentPath.length ? " (sub-agent)" : ""}: ${ev.code.replace(/\s+/g, " ").slice(0, 180)}`
+            : `${ev.stream}: ${ev.text.replace(/\s+/g, " ").slice(0, 180)}`;
+        notifyPinnedAgentTerminal(notice);
+      }
+      if (ev.type === "tool_call" && ev.call.toolId === "shell.run") {
+        const cmd = String(ev.call.args.command ?? "").replace(/\s+/g, " ").slice(0, 200);
+        notifyPinnedAgentTerminal(`shell.run: ${cmd}`);
       }
       set(patch);
       if (ev.type === "pending_edit") {

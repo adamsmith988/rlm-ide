@@ -143,6 +143,7 @@ function Cell({ b, tools = [] }: { b: Extract<Block, { kind: "cell" }>; tools?: 
   );
   return (
     <Depth path={b.agentPath}>
+      <div data-cell-id={b.cellId}>
       <Disclosure
         icon={tools.length ? <IWrench size={13} /> : <ICode size={13} />}
         label={label}
@@ -171,6 +172,7 @@ function Cell({ b, tools = [] }: { b: Extract<Block, { kind: "cell" }>; tools?: 
           </pre>
         )}
       </Disclosure>
+      </div>
     </Depth>
   );
 }
@@ -187,6 +189,7 @@ function Tool({ b }: { b: Extract<Block, { kind: "tool" }> }) {
   const shot = typeof image === "string" && /^rlm-attach:\/\/img\/[\w-]+\.png$/.test(image) ? image : null;
   return (
     <Depth path={b.agentPath}>
+      <div data-call-id={b.call.callId}>
       {shot && <img src={shot} alt="Browser screenshot" className="md-img mb-1" />}
       <Disclosure
         icon={<IWrench size={13} />}
@@ -207,6 +210,7 @@ function Tool({ b }: { b: Extract<Block, { kind: "tool" }> }) {
         <pre className="selectable mono m-0 max-h-[120px] overflow-auto bg-surface-2 px-3 py-2 text-[11px]">{JSON.stringify(b.call.args, null, 2)}</pre>
         {done && <pre className="selectable mono m-0 max-h-[240px] overflow-auto px-3 py-2 text-[11px] text-dim">{(result ?? "").slice(0, 20000)}</pre>}
       </Disclosure>
+      </div>
     </Depth>
   );
 }
@@ -312,7 +316,7 @@ function Memory({ b }: { b: Extract<Block, { kind: "memory" }> }) {
 
 export function SubAgent({ b, work, onChat }: { b: Extract<Block, { kind: "subagent" }>; work?: RenderBlock[]; onChat?: () => void }) {
   return (
-    <div style={{ marginLeft: Math.max(0, b.parentPath.length - 1) * 14 }} data-testid="subagent">
+    <div style={{ marginLeft: Math.max(0, b.parentPath.length - 1) * 14 }} data-testid="subagent" data-agent-id={b.agentId}>
       <Disclosure
         icon={<ISpark size={13} />}
         defaultOpen={!b.done}

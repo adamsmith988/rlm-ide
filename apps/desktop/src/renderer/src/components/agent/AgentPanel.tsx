@@ -58,6 +58,28 @@ export function AgentPanel() {
     return () => clearInterval(t);
   }, [running, chatId]);
 
+  useEffect(() => {
+    const onJump = (e: Event) => {
+      const d = (e as CustomEvent<{ agentId?: string; cellId?: string; callId?: string; turnId?: string }>).detail ?? {};
+      if (d.agentId) setSubId(d.agentId);
+      requestAnimationFrame(() => {
+        const sel = d.agentId
+          ? `[data-agent-id="${CSS.escape(d.agentId)}"]`
+          : d.cellId
+            ? `[data-cell-id="${CSS.escape(d.cellId)}"]`
+            : d.callId
+              ? `[data-call-id="${CSS.escape(d.callId)}"]`
+              : d.turnId
+                ? `[data-turn-id="${CSS.escape(d.turnId)}"]`
+                : null;
+        if (!sel) return;
+        document.querySelector(sel)?.scrollIntoView({ behavior: "smooth", block: "center" });
+      });
+    };
+    window.addEventListener("rlm-jump-block", onJump);
+    return () => window.removeEventListener("rlm-jump-block", onJump);
+  }, []);
+
   const chatModels = settings ? agentPickerModels(settings) : [];
   const subs = messages.flatMap((m) => m.blocks.filter((b) => b.kind === "subagent"));
   const [subId, setSubId] = useState<string | null>(null);
@@ -276,12 +298,14 @@ function AssistantMsg({ m, onOpenSub }: { m: UiMessage; onOpenSub: (id: string) 
   const feedback = async (v: "up" | "down") => {
     const next = fb === v ? null : v;
     setFb(next);
-    await call("chat:feedback", { messageId: m.id, value: next ?? "none" }).catch(() => undefined);
+    await call("chat:feedback", { messageId: m.id, value: next ?? "none" }).catch((e) => {
+      void import("../../api").then(({ reportFailure }) => reportFailure("chat feedback", e, { toast: false }));
+    });
   };
   const hasText = m.blocks.some((b) => b.kind === "text");
   const { main, byAgent } = useMemo(() => presentBlocks(m.blocks), [m.blocks]);
   return (
-    <div className="mt-4 flex flex-col gap-2 fade-in">
+    <div className="mt-4 flex flex-col gap-2 fade-in" data-turn-id={m.turnId}>
       {main.map((b, i) =>
         b.kind === "subagent" ? (
           <SubAgent key={b.agentId} b={b} work={byAgent.get(b.agentId)} onChat={() => onOpenSub(b.agentId)} />
