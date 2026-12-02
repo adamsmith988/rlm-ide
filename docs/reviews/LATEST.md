@@ -1,59 +1,22 @@
-# Review — Journey — 2026-11-25T15-06-05
+# Review — QC campaign — 2026-11-28
 
 | | |
 |---|---|
-| Date | 2026-11-25 |
-| Build | electron |
-| Display | secondary (`RLM_DISPLAY=secondary`) |
-| Fixture | `C:\Users\Alex\Desktop\test` |
-| User data | isolated |
+| Date | 2026-11-28 → 2026-11-29 |
+| Build | electron + web mock |
+| Display | primary (computer-use); secondary avoided |
+| Fixture | `d:\RLM\rlm-ide-src\.qc-tmp\fixture-workspace` |
+| User data | isolated `RLM_USER_DATA` under `.qc-tmp/user-data` |
 
 ## Results
 
-24/24 checks passed.
+Full report: [qc-2026-11-28/REPORT.md](qc-2026-11-28/REPORT.md)
 
-| Check | Result | Detail |
-|---|---|---|
-| react mounted | pass | {"rootKids":1,"textLen":376,"err":null} |
-| wait 0 | pass | {"kids":1,"text":"RLM\nRECURSIVE LANGUAGE MODEL IDE\nThink in code.\nShip with care.\n\nA local-first a","explorer":false,"cons":[]} |
-| cdp console | pass | [] |
-| window open | pass | {"w":1100,"h":900,"href":"file:///D:/RLM/rlm-ide-src/apps/desktop/out/renderer/index.html"} |
-| read sticky.js | pass | 185 chars |
-| ui probe | pass | {"tests":["open-folder","new-window","toggle-browser","activity-bar","activity-explorer","activity-search","activity-git","activity-chats","activity-team","activity-hub","activity-memory","activity-settings","agent-panel","context-meter","attach","status-agent-model"],"titles":["Open folder (Ctrl+O)","New window","Toggle sidebar (Ctrl+B)","Toggle panel (Ctrl+J)","Toggle browser","Toggle agent (Ctrl+L)","Minimize","Maximize","Close","Explorer","Search","Source control","Chats","Team hub","Models hub","Memory","Settings (Ctrl+,)","New file","New folder","Refresh","Split editor","New terminal","Close panel","Export this chat as Markdown","Backup this chat as JSON","New chat (Ctrl+Shift+N)","Attach, skills, and tools","Model","Send (Enter)","Agent model"],"rootText":"RLM\n/ test\nSearch files, run commands\nCtrl P\nTEST\n.rlm\nsrc\nvendor\nREADME.md\nNothing open\nPick a file, or ask the agent to build something.\nQuick open\nCtrl P\nCommands\nCtrl Shift P\nAsk the agent\nCtrl L\nNew chat\nCtrl Shift N\nToggle terminal\nCtrl J\nTERMINAL\nAGENT\nPROBLEMS\nshell 1\nWindows PowerShell 5.1\n","htmlLen":84868,"buttons":40} |
-| activity explorer | pass |  |
-| search activity click | pass |  |
-| search panel | pass |  |
-| search finds token | pass |  |
-| settings tab editor | pass |  |
-| settings tab files | pass |  |
-| settings tab search | pass |  |
-| settings tab terminal | pass |  |
-| settings tab appearance | pass |  |
-| settings tab tools | pass |  |
-| editor.tabSize catalog | pass | 4 |
-| editor.stickyScroll | pass |  |
-| windowZoom | pass | 110 |
-| files.autoSave | pass |  |
-| history snapshot | pass | 2026-11-25T15-06-12.344Z.json |
-| history list | pass | 1 |
-| pty profiles | pass | ["powershell","cmd"] |
-| vendor visible with default | pass | 1 |
+- Vitest final: **224 passed** / 32 skipped / 0 failed
+- Web git panel blank (D-W001) **fixed** and retested
+- Error reporter (`reportFailure` + dismissible error toasts) landed
+- Open leftovers: `approvalMode` unused (D-S001), MCP plaintext headers (D-S002), deeper hub/settings blank cascades after prior crashes (D-W002+)
 
-## Screenshots
+## Prior journey
 
-Under `docs/reviews/run-2026-11-25T15-06-05/screenshots/`.
-
-## Web smoke
-
-Welcome + Settings → Editor catalog confirmed on `vite.web.config.ts` (:5174). Folder/git/PTY remain Electron-only.
-
-## Follow-up — density / responsive controls (same day)
-
-See [2026-11-25-responsive-controls.md](2026-11-25-responsive-controls.md): toggle to design-system size, themed select menus, settings stack under 640 px, terminal strip polish.
-
-## Leftovers
-
-- Full ui/ primitive library still deferred (DESIGN_SYSTEM phase 4).
-- Agent live edit with a model was not required for this journey.
-- Settings pill overflow with many categories.
-- Deeper agent `diff` accept-in-tab flow.
+Previous smoke: [run-2026-11-25T15-06-05](run-2026-11-25T15-06-05/REPORT.md) (24/24 UI probe).
