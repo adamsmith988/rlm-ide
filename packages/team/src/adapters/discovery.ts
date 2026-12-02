@@ -79,7 +79,8 @@ export class BeaconListener {
   ) {}
 
   start(): Promise<void> {
-    return new Promise((resolve) => {
+    return new Promise((resolve, reject) => {
+      let settled = false;
       this.sock.on("message", (msg, rinfo) => {
         try {
           const b = JSON.parse(msg.toString("utf8")) as Beacon;
@@ -92,8 +93,16 @@ export class BeaconListener {
           /* not ours */
         }
       });
-      this.sock.on("error", () => resolve());
-      this.sock.bind(this.port, () => resolve());
+      this.sock.on("error", (err) => {
+        if (settled) return;
+        settled = true;
+        reject(err);
+      });
+      this.sock.bind(this.port, () => {
+        if (settled) return;
+        settled = true;
+        resolve();
+      });
     });
   }
 

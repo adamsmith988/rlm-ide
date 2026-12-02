@@ -201,17 +201,28 @@ describe("team hub end to end", () => {
   });
 
   it("finds hubs on the LAN through beacons", async () => {
-    const port = 40000 + Math.floor(Math.random() * 20000);
-    const listener = new BeaconListener(undefined, port);
-    await listener.start();
+    let listener: BeaconListener | undefined;
+    let port = 0;
+    for (let attempt = 0; attempt < 8; attempt++) {
+      port = 40000 + Math.floor(Math.random() * 20000);
+      listener = new BeaconListener(undefined, port);
+      try {
+        await listener.start();
+        break;
+      } catch {
+        listener.stop();
+        listener = undefined;
+      }
+    }
+    expect(listener).toBeTruthy();
     const sender = new BeaconSender(() => ({ rlmHub: 1, hubId: hub.hubId, name: "Test Hub", httpPort: hub.httpPort, sshPort: hub.sshPort, sshFingerprint: hub.sshFingerprint }), port, 200);
     sender.start();
     try {
-      for (let i = 0; i < 20 && !listener.list().length; i++) await new Promise((r) => setTimeout(r, 100));
-      expect(listener.list()[0]).toMatchObject({ hubId: hub.hubId, httpPort: hub.httpPort, sshPort: hub.sshPort });
+      for (let i = 0; i < 20 && !listener!.list().length; i++) await new Promise((r) => setTimeout(r, 100));
+      expect(listener!.list()[0]).toMatchObject({ hubId: hub.hubId, httpPort: hub.httpPort, sshPort: hub.sshPort });
     } finally {
       sender.stop();
-      listener.stop();
+      listener?.stop();
     }
   });
 });
