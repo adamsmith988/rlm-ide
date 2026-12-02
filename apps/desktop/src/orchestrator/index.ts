@@ -424,6 +424,7 @@ const methods: Record<string, Handler> = {
     }
     return l;
   },
+  "models:listProvider": async (a) => router!.listProviderModels(String(a.providerId)),
   "models:test": async (a) => {
     const id = String(a.modelId);
     const m = settings.models.find((x) => x.id === id);

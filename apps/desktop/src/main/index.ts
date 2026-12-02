@@ -337,6 +337,7 @@ const ORCH_CHANNELS = new Set<IpcChannel>([
   "edits:resolve",
   "models:detect",
   "models:test",
+  "models:listProvider",
   "skills:list",
   "mcp:status",
   "mcp:refresh",

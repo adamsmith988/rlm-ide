@@ -110,6 +110,8 @@ export const IpcSchemas = {
   "models:import": z.object({ modelId: z.string(), sourceDir: z.string() }),
   "models:detect": z.object({ modelId: z.string() }),
   "models:test": z.object({ modelId: z.string() }),
+  /** Live model ids from a provider's GET /models (or Anthropic equivalent). */
+  "models:listProvider": z.object({ providerId: z.string().min(1) }),
   /** Stores a chat preview document; returns its rlm-preview:// URL. */
   "preview:create": z.object({ source: z.string().max(5_000_000), kind: z.enum(["html", "svg", "canvas"]).default("html") }),
   "browser:navigate": z.object({ url: z.string().min(1) }),

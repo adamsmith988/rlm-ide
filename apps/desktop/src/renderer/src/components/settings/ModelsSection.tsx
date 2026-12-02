@@ -1,11 +1,13 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { agentPickerModels, BUILTIN, type LocalModelStatus, type ModelConfig, type ProviderConfig, type Settings } from "@rlm/contracts";
-import { api, call, errText } from "../../api";
+import { api, call, errText, reportFailure } from "../../api";
 import { selectAgentModel } from "../../models";
 import { useApp } from "../../store";
-import { IDownload, IPlus, ITrash } from "../../ui/icons";
-import { Bytes, Num, Row, Section, Select, Text } from "./fields";
+import { ICheck, IChevron, IDownload, IPlus, ITrash } from "../../ui/icons";
+import { Bytes, ListFilter, matchQuery, Num, Row, Section, Segmented, Select, Text, useAnchoredMenu } from "./fields";
 import { FailoverSection, FreeModelsSection } from "./FreeModelsSection";
+
+type ListedModel = { id: string; contextLength: number | null };
 
 type Progress = { modelId: string; received: number; total: number; file: string; done: boolean; error?: string };
 
@@ -45,15 +47,49 @@ export function ModelsSection({ s }: { s: Settings }) {
 
       <ModelManager />
 
-      <Section title="Models" hint="Context length must be known before sending. Use Detect for servers that report it (vLLM, OpenRouter, Ollama) or enter it manually.">
-        {s.models.map((m) => (
-          <ModelRow key={m.id} m={m} providers={s.providers} onPatch={(p) => patchModel(m.id, p)} onRemove={() => void updateSettings({ models: s.models.filter((x) => x.id !== m.id) })} toast={toast} />
-        ))}
-        <AddModel s={s} />
-      </Section>
+      <ModelsList s={s} patchModel={patchModel} toast={toast} />
 
       <Providers s={s} />
     </>
+  );
+}
+
+function ModelsList({
+  s,
+  patchModel,
+  toast,
+}: {
+  s: Settings;
+  patchModel: (id: string, p: Partial<ModelConfig>) => void;
+  toast: (t: string, tone?: "info" | "error") => void;
+}) {
+  const [q, setQ] = useState("");
+  const filtered = useMemo(
+    () =>
+      s.models.filter((m) => {
+        const provider = s.providers.find((p) => p.id === m.providerId);
+        return matchQuery(q, m.label, m.name, m.id, m.kind, provider?.label, m.providerId);
+      }),
+    [s.models, s.providers, q],
+  );
+  return (
+    <Section title="Models" hint="Context length must be known before sending. Use Detect for servers that report it (vLLM, OpenRouter, Ollama) or enter it manually.">
+      <ListFilter value={q} onChange={setQ} placeholder="Search models by name, provider, or kind…" count={filtered.length} />
+      <div className="max-h-[360px] overflow-y-auto rounded-md border border-stroke border-line px-2" data-testid="models-list">
+        {filtered.map((m) => (
+          <ModelRow
+            key={m.id}
+            m={m}
+            providers={s.providers}
+            onPatch={(p) => patchModel(m.id, p)}
+            onRemove={() => void useApp.getState().updateSettings({ models: s.models.filter((x) => x.id !== m.id) })}
+            toast={toast}
+          />
+        ))}
+        {!filtered.length && <div className="px-1 py-3 text-[12px] text-faint">{q.trim() ? "No models match this search." : "No models yet."}</div>}
+      </div>
+      <AddModel s={s} />
+    </Section>
   );
 }
 
@@ -185,19 +221,25 @@ function ModelRow({ m, providers, onPatch, onRemove, toast }: { m: ModelConfig; 
       ) : (
         <Num value={m.dim} onChange={(v) => onPatch({ dim: v })} min={8} width={76} suffix="dim" />
       )}
-      {!builtin && m.kind === "chat" && (
-        <button className="btn btn-sm" disabled={!!busy} onClick={() => void detect()}>
-          {busy === "detect" ? "…" : "Detect"}
-        </button>
-      )}
-      <button className="btn btn-sm" disabled={!!busy} onClick={() => void test()}>
-        {busy === "test" ? "Testing…" : "Test"}
-      </button>
-      {!builtin && (
-        <button className="iconbtn" title="Remove" onClick={onRemove}>
-          <ITrash size={14} />
-        </button>
-      )}
+      <div className="flex shrink-0 items-center gap-2">
+        {!builtin && m.kind === "chat" && (
+          <span className={`btn-busy-wrap${busy === "detect" ? " is-busy" : ""}`}>
+            <button className="btn btn-sm" disabled={!!busy} aria-busy={busy === "detect"} onClick={() => void detect()}>
+              Detect
+            </button>
+          </span>
+        )}
+        <span className={`btn-busy-wrap${busy === "test" ? " is-busy" : ""}`}>
+          <button className="btn btn-sm" disabled={!!busy} aria-busy={busy === "test"} onClick={() => void test()}>
+            Test
+          </button>
+        </span>
+        {!builtin && (
+          <button className="iconbtn shrink-0" title="Remove" onClick={onRemove}>
+            <ITrash size={14} />
+          </button>
+        )}
+      </div>
     </div>
   );
 }
@@ -207,8 +249,11 @@ function AddModel({ s }: { s: Settings }) {
   const apiProviders = s.providers.filter((p) => p.kind === "openai_compat");
   const [open, setOpen] = useState(false);
   const [providerId, setProviderId] = useState(apiProviders[0]?.id ?? "");
-  const [name, setName] = useState("");
+  const [query, setQuery] = useState("");
+  const [selected, setSelected] = useState<ListedModel[]>([]);
   const [kind, setKind] = useState<"chat" | "embed">("chat");
+  const pid = providerId || apiProviders[0]?.id || "";
+  const existing = useMemo(() => new Set(s.models.filter((m) => m.providerId === pid).map((m) => m.name)), [s.models, pid]);
   if (!apiProviders.length) return <div className="pt-3 text-[12px] text-dim">Add an API provider below to use remote models.</div>;
   if (!open)
     return (
@@ -219,25 +264,226 @@ function AddModel({ s }: { s: Settings }) {
       </div>
     );
   const add = () => {
-    const pid = providerId || apiProviders[0]!.id;
-    const id = `${pid}:${name}`;
-    if (s.models.some((m) => m.id === id)) return toast("That model already exists", "error");
-    const m: ModelConfig = { id, providerId: pid, name, label: name, kind, contextLength: null, maxOutputTokens: null, dim: null };
-    void updateSettings({ models: [...s.models, m] });
+    const picks = selected.length
+      ? selected
+      : query.trim()
+        ? [{ id: query.trim(), contextLength: null as number | null }]
+        : [];
+    if (!picks.length) return;
+    const next: ModelConfig[] = [];
+    let skipped = 0;
+    for (const p of picks) {
+      const id = `${pid}:${p.id}`;
+      if (s.models.some((m) => m.id === id) || next.some((m) => m.id === id)) {
+        skipped += 1;
+        continue;
+      }
+      next.push({
+        id,
+        providerId: pid,
+        name: p.id,
+        label: p.id,
+        kind,
+        contextLength: kind === "chat" ? p.contextLength : null,
+        maxOutputTokens: null,
+        dim: null,
+      });
+    }
+    if (!next.length) return toast(skipped ? "Those models are already added" : "Nothing to add", "error");
+    void updateSettings({ models: [...s.models, ...next] });
+    toast(next.length === 1 ? `Added ${next[0]!.label}` : `Added ${next.length} models`);
     setOpen(false);
-    setName("");
+    setQuery("");
+    setSelected([]);
   };
   return (
-    <div className="card card-pad mt-3 flex flex-wrap items-center gap-2">
-      <Select value={providerId || apiProviders[0]!.id} width={160} options={apiProviders.map((p) => [p.id, p.label])} onChange={setProviderId} />
-      <input className="input mono" style={{ width: 240 }} placeholder="model name, e.g. gpt-4.1-mini" value={name} onChange={(e) => setName(e.target.value)} />
-      <Select value={kind} width={100} options={[["chat", "chat"], ["embed", "embed"]]} onChange={setKind} />
-      <button className="btn btn-primary btn-sm" disabled={!name.trim()} onClick={add}>
-        Add
+    <div className="card card-pad mt-3 flex flex-wrap items-center gap-2" style={{ overflow: "visible" }}>
+      <Select
+        value={pid}
+        width={160}
+        aria-label="Provider"
+        options={apiProviders.map((p) => [p.id, p.label])}
+        onChange={(v) => {
+          setProviderId(v);
+          setQuery("");
+          setSelected([]);
+        }}
+      />
+      <ProviderModelPicker
+        providerId={pid}
+        query={query}
+        onQueryChange={setQuery}
+        selected={selected}
+        existing={existing}
+        onToggle={(m) => {
+          setSelected((prev) => {
+            const has = prev.some((x) => x.id === m.id);
+            return has ? prev.filter((x) => x.id !== m.id) : [...prev, m];
+          });
+          setQuery("");
+        }}
+        onClear={() => setSelected([])}
+      />
+      <Segmented value={kind} options={[["chat", "chat"], ["embed", "embed"]]} onChange={setKind} />
+      <button
+        className="btn btn-primary btn-sm"
+        disabled={!selected.length && !query.trim()}
+        onClick={add}
+      >
+        {selected.length > 1 ? `Add ${selected.length}` : "Add"}
       </button>
       <button className="btn btn-ghost btn-sm" onClick={() => setOpen(false)}>
         Cancel
       </button>
+    </div>
+  );
+}
+
+/** Multi-select combobox over a provider's live /models list; typing still allows a custom id. */
+function ProviderModelPicker({
+  providerId,
+  query,
+  onQueryChange,
+  selected,
+  existing,
+  onToggle,
+  onClear,
+}: {
+  providerId: string;
+  query: string;
+  onQueryChange: (v: string) => void;
+  selected: ListedModel[];
+  existing: Set<string>;
+  onToggle: (m: ListedModel) => void;
+  onClear: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [items, setItems] = useState<ListedModel[]>([]);
+  const root = useRef<HTMLDivElement>(null);
+  const { menuStyle, openMenu, toggleMenu } = useAnchoredMenu(root, open, setOpen, { minWidth: 280 });
+  const listId = "provider-model-picker";
+  const selectedIds = useMemo(() => new Set(selected.map((m) => m.id)), [selected]);
+
+  const load = async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const list = await call<ListedModel[]>("models:listProvider", { providerId });
+      setItems(Array.isArray(list) ? list : []);
+    } catch (e) {
+      setItems([]);
+      setError(errText(e));
+      reportFailure("list provider models", e, { toast: false });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void load();
+    onClear();
+  }, [providerId]);
+
+  const filtered = useMemo(() => {
+    const q = query.trim();
+    if (!q) return items;
+    return items.filter((m) => matchQuery(q, m.id));
+  }, [items, query]);
+
+  const summary =
+    selected.length === 0 ? "" : selected.length === 1 ? selected[0]!.id : `${selected.length} models selected`;
+
+  return (
+    <div className="settings-select" ref={root} style={{ width: 280, maxWidth: "100%" }} data-testid="provider-model-picker">
+      <div className={`settings-combobox${open ? " settings-combobox--open" : ""}`} style={{ width: "100%" }}>
+        <input
+          className="settings-combobox__input mono"
+          placeholder={loading ? "Loading models…" : selected.length ? summary : "Search or select models"}
+          value={open || !selected.length ? query : summary}
+          aria-autocomplete="list"
+          aria-controls={listId}
+          aria-expanded={open}
+          aria-multiselectable="true"
+          onChange={(e) => {
+            onQueryChange(e.target.value);
+            if (!open) openMenu();
+          }}
+          onFocus={() => {
+            if (!open) openMenu();
+            if (selected.length && !query) onQueryChange("");
+          }}
+        />
+        <button
+          type="button"
+          className="settings-combobox__toggle"
+          aria-label="Browse models from provider"
+          aria-haspopup="listbox"
+          aria-expanded={open}
+          onClick={() => {
+            if (!open) void load();
+            toggleMenu();
+          }}
+        >
+          <IChevron size={14} className={`settings-select__chevron${open ? " settings-select__chevron--open" : ""}`} />
+        </button>
+      </div>
+      {open && (
+        <div className="settings-select__menu" style={menuStyle} role="presentation">
+          <ul id={listId} role="listbox" aria-multiselectable="true" style={{ margin: 0, padding: 0, listStyle: "none" }}>
+            {loading && <li className="settings-select__hint">Fetching models from the provider…</li>}
+            {!loading && error && (
+              <li className="settings-select__hint settings-select__hint--warn">
+                {error}. You can still type a model id.
+                <div>
+                  <button type="button" className="btn btn-ghost btn-sm mt-1" onClick={() => void load()}>
+                    Retry
+                  </button>
+                </div>
+              </li>
+            )}
+            {!loading && !error && !items.length && <li className="settings-select__hint">No models reported. Type an id manually.</li>}
+            {!loading &&
+              filtered.map((m) => {
+                const already = existing.has(m.id);
+                const on = selectedIds.has(m.id) || already;
+                return (
+                  <li key={m.id} role="option" aria-selected={on}>
+                    <button
+                      type="button"
+                      className={`settings-select__option${on ? " settings-select__option--on" : ""}${already ? " settings-select__option--added" : ""}`}
+                      disabled={already}
+                      title={already ? "Already added" : undefined}
+                      onClick={() => {
+                        if (already) return;
+                        onToggle(m);
+                      }}
+                    >
+                      <span className={`settings-select__mark${on ? " settings-select__mark--on" : ""}`} aria-hidden>
+                        {on ? <ICheck size={10} /> : null}
+                      </span>
+                      <span className="settings-select__option-label mono">{m.id}</span>
+                      {already ? <span className="text-[10px] text-faint">added</span> : null}
+                      {m.contextLength ? <span className="text-[10px] text-faint">{m.contextLength}</span> : null}
+                    </button>
+                  </li>
+                );
+              })}
+            {!loading && items.length > 0 && !filtered.length && <li className="settings-select__hint">No match — keep typing to use a custom id.</li>}
+          </ul>
+          {(selected.length > 0 || filtered.length > 0) && (
+            <div className="settings-select__footer">
+              <span className="text-[11px] text-faint">{selected.length ? `${selected.length} selected` : "Click to multi-select"}</span>
+              {selected.length > 0 && (
+                <button type="button" className="btn btn-ghost btn-sm" onClick={onClear}>
+                  Clear
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }
