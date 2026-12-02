@@ -384,16 +384,18 @@ function DiffView({ tab }: { tab: Tab }) {
 
   return (
     <div className="flex h-full flex-col">
-      <div className="flex h-[40px] shrink-0 items-center gap-3 border-b border-line px-4">
-        <span className="smallcaps">Diff</span>
-        <span className="mono truncate text-[12px] text-dim">{tab.path}</span>
+      <div className="panel-toolbar flex h-[var(--ctl-28)] shrink-0 items-center gap-2 border-b border-line px-3">
+        <span className="panel-section-label mb-0">Diff</span>
+        <span className="mono min-w-0 truncate text-[11px] text-dim" title={tab.path}>
+          {tab.path}
+        </span>
         <div className="flex-1" />
         {tab.diff?.editId && (
           <>
-            <button className="btn btn-sm" onClick={() => void resolve(false)}>
+            <button type="button" className="search-opt search-opt--action" onClick={() => void resolve(false)}>
               Revert
             </button>
-            <button className="btn btn-primary btn-sm" onClick={() => void resolve(true)}>
+            <button type="button" className="btn btn-primary btn-sm" style={{ height: "var(--ctl-24)" }} onClick={() => void resolve(true)}>
               Keep
             </button>
           </>

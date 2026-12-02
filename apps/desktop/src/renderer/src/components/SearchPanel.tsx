@@ -102,36 +102,43 @@ export function SearchPanel() {
   return (
     <div className="flex h-full flex-col">
       <PanelHeader title="Search" />
-      <div className="px-3 pb-2">
+      <div className="px-2 pb-2">
         <div className="flex items-start gap-1">
           <button
-            className="iconbtn mt-0.5 h-7 w-7 shrink-0"
+            className="iconbtn mt-px shrink-0"
+            style={{ width: "var(--ctl-28)", height: "var(--ctl-28)" }}
             title={expandReplace ? "Hide replace" : "Show replace"}
             aria-expanded={expandReplace}
             onClick={() => setExpandReplace((v) => !v)}
           >
-            <IChevron size={14} style={{ transform: expandReplace ? "rotate(90deg)" : undefined, transition: "transform 120ms ease" }} />
+            <IChevron size={12} style={{ transform: expandReplace ? "rotate(90deg)" : undefined, transition: "transform 120ms ease" }} />
           </button>
-          <div className="min-w-0 flex-1 space-y-1.5">
-            <div className="flex items-center gap-1">
-              <input autoFocus className="input min-w-0 flex-1" placeholder="Search in files" value={q} onChange={(e) => setQ(e.target.value)} />
+          <div className="search-panel__controls min-w-0 flex-1">
+            <div className="search-panel__row">
+              <input
+                autoFocus
+                className="input input--dense min-w-0 flex-1"
+                placeholder="Search"
+                value={q}
+                onChange={(e) => setQ(e.target.value)}
+              />
               <OptBtn label="Aa" title="Match case" on={search.caseSensitive} onClick={() => patchSearch({ caseSensitive: !search.caseSensitive })} />
               <OptBtn label="ab" title="Match whole word" on={search.wholeWord} onClick={() => patchSearch({ wholeWord: !search.wholeWord })} />
               <OptBtn label=".*" title="Use regular expression" on={search.regex} onClick={() => patchSearch({ regex: !search.regex })} />
             </div>
             {expandReplace && (
-              <div className="flex items-center gap-1">
-                <input className="input min-w-0 flex-1" placeholder="Replace" value={replace} onChange={(e) => setReplace(e.target.value)} />
-                <button className="btn btn-sm shrink-0" disabled={!selected || replacing || !q.trim()} onClick={replaceSelected} title="Replace selected">
+              <div className="search-panel__row">
+                <input className="input input--dense min-w-0 flex-1" placeholder="Replace" value={replace} onChange={(e) => setReplace(e.target.value)} />
+                <button type="button" className="search-opt search-opt--action shrink-0" disabled={!selected || replacing || !q.trim()} onClick={replaceSelected} title="Replace selected">
                   Replace
                 </button>
-                <button className="btn btn-sm shrink-0" disabled={!hits.length || replacing || !q.trim()} onClick={replaceAll} title="Replace all">
+                <button type="button" className="search-opt search-opt--action shrink-0" disabled={!hits.length || replacing || !q.trim()} onClick={replaceAll} title="Replace all">
                   All
                 </button>
               </div>
             )}
             <select
-              className="input cursor-pointer text-[11px]"
+              className="input input--dense cursor-pointer text-[11px]"
               value={search.excludePreset}
               onChange={(e) => patchSearch({ excludePreset: e.target.value as SearchOpts["excludePreset"] })}
               title="Folders to exclude"
@@ -141,7 +148,7 @@ export function SearchPanel() {
             </select>
           </div>
         </div>
-        <div className="mt-1.5 text-[11px] text-faint">{busy ? "searching…" : q.trim().length >= 2 ? `${hits.length} results in ${grouped.length} files` : ""}</div>
+        <div className="mt-1 px-0.5 text-[11px] text-faint">{busy ? "searching…" : q.trim().length >= 2 ? `${hits.length} results in ${grouped.length} files` : ""}</div>
       </div>
       <div className="min-h-0 flex-1 overflow-auto pb-2">
         {grouped.map(([path, list]) => (
@@ -173,18 +180,7 @@ export function SearchPanel() {
 
 function OptBtn({ label, title, on, onClick }: { label: string; title: string; on: boolean; onClick: () => void }) {
   return (
-    <button
-      type="button"
-      title={title}
-      aria-pressed={on}
-      className="mono h-7 w-7 shrink-0 rounded-[6px] border text-[11px] leading-none"
-      style={{
-        borderColor: on ? "var(--accent)" : "var(--border)",
-        background: on ? "var(--accent)" : "transparent",
-        color: on ? "var(--accent-ink)" : "var(--text-dim)",
-      }}
-      onClick={onClick}
-    >
+    <button type="button" title={title} aria-pressed={on} className={`search-opt shrink-0${on ? " search-opt--on" : ""}`} onClick={onClick}>
       {label}
     </button>
   );

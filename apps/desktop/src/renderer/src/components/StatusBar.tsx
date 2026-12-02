@@ -1,4 +1,5 @@
 import { useApp } from "../store";
+import { formatCountBadge, formatCountLabel } from "../ui/formatCount";
 import { IGit } from "../ui/icons";
 
 function Dot({ tone }: { tone: "ok" | "warn" | "err" | "dim" }) {
@@ -17,10 +18,15 @@ export function StatusBar() {
   return (
     <footer className="flex shrink-0 items-center gap-3 overflow-hidden border-t border-line bg-bg px-3 text-[11.5px] text-dim" style={{ height: "var(--statusbar-h)" }}>
       {workspace && git.branch && (
-        <span className="flex shrink-0 items-center gap-1.5">
+        <button
+          type="button"
+          className="flex shrink-0 items-center gap-1.5 hover:text-ink"
+          title={git.dirty > 0 ? formatCountLabel(git.dirty, "change") : git.branch}
+          onClick={() => set({ activity: "git", sidebar: true })}
+        >
           <IGit size={12} /> {git.branch}
-          {git.dirty > 0 && <span className="text-faint">· {git.dirty} changed</span>}
-        </span>
+          {git.dirty > 0 && <span className="git-count-chip">{formatCountBadge(git.dirty)}</span>}
+        </button>
       )}
       {tab && tab.kind === "file" && <span className="mono min-w-0 truncate text-faint">{tab.path}</span>}
       <div className="min-w-2 flex-1" />

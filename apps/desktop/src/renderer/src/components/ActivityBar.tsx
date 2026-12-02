@@ -1,4 +1,5 @@
 import { useApp, type Activity } from "../store";
+import { formatCountBadge, formatCountLabel } from "../ui/formatCount";
 import { IBrain, IChat, IDownload, IFiles, IGear, IGit, ISearch, ITeam } from "../ui/icons";
 import { useTeam } from "./team/teamStore";
 
@@ -18,34 +19,36 @@ export function ActivityBar({ edge = "left" }: { edge?: "left" | "right" }) {
     if (id === activity && !SCREENS.has(id)) set({ sidebar: !sidebar });
     else set({ activity: id, sidebar: true });
   };
-  const btn = (id: Activity, label: string, Icon: typeof IFiles, badge?: number) => {
+  const btn = (id: Activity, label: string, Icon: typeof IFiles, badge?: number, badgeKind?: "git" | "count") => {
     const on = activity === id && (sidebar || SCREENS.has(id));
+    const chip = badge != null ? formatCountBadge(badge) : null;
+    const tip = badge != null && badge > 0 ? `${label} — ${formatCountLabel(badge, badgeKind === "git" ? "change" : "item")}` : label;
     return (
       <button
         key={id}
-        title={label}
-        aria-label={label}
+        title={tip}
+        aria-label={tip}
         data-testid={`activity-${id}`}
         onClick={() => pick(id)}
-        className="relative flex h-10 w-10 items-center justify-center rounded-md transition-colors"
-        style={{ background: on ? "var(--accent)" : "transparent", color: on ? "var(--accent-ink)" : "var(--text-dim)" }}
+        className={`activity-btn${on ? " activity-btn--on" : ""}`}
       >
-        <Icon size={19} />
-        {!!badge && (
-          <span className="absolute right-0.5 top-0.5 min-w-[15px] rounded-full bg-ink px-1 text-[9.5px] font-semibold leading-[15px] text-bg">{badge > 99 ? "99+" : badge}</span>
-        )}
+        {on && <span className={`activity-btn__rail${edge === "right" ? " activity-btn__rail--right" : ""}`} aria-hidden />}
+        <Icon size={16} />
+        {chip && <span className={`activity-btn__badge${badgeKind === "git" ? " activity-btn__badge--git" : ""}`}>{chip}</span>}
       </button>
     );
   };
   return (
     <nav
-      className={`flex shrink-0 flex-col items-center gap-1.5 bg-bg py-2 ${edge === "right" ? "border-l border-line" : "border-r border-line"}`}
+      className={`activity-bar flex shrink-0 flex-col items-center gap-1 bg-bg py-1.5 ${edge === "right" ? "border-l border-line" : "border-r border-line"}`}
       style={{ width: "var(--activity-w)" }}
       data-testid="activity-bar"
       data-edge={edge}
     >
-      {ITEMS.filter((i) => !i.needsWs || workspace).map((i) => btn(i.id, i.label, i.icon, i.id === "git" ? git.dirty : undefined))}
-      {btn("team", "Team hub", ITeam, unread)}
+      {ITEMS.filter((i) => !i.needsWs || workspace).map((i) =>
+        btn(i.id, i.label, i.icon, i.id === "git" ? git.dirty : undefined, i.id === "git" ? "git" : undefined),
+      )}
+      {btn("team", "Team hub", ITeam, unread, "count")}
       {btn("hub", "Models hub", IDownload)}
       <div className="flex-1" />
       {btn("memory", "Memory", IBrain)}
