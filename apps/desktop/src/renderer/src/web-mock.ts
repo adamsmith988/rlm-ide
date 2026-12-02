@@ -14,6 +14,8 @@ function deepMerge<T>(base: T, patch: unknown): T {
   return out as T;
 }
 
+const MOCK_ROOT = "D:/RLM/web-preview-workspace";
+
 window.rlm = {
   invoke: async (channel, payload) => {
     switch (channel) {
@@ -24,13 +26,56 @@ window.rlm = {
         return settings;
       }
       case "app:takeAutoOpen":
-      case "dialog:openFolder":
         return null;
+      case "dialog:openFolder":
+        return MOCK_ROOT;
+      case "workspace:open":
+        return { root: String((payload as { root?: string })?.root ?? MOCK_ROOT), name: "web-preview-workspace" };
+      case "fs:readDir":
+        return [
+          { name: "README.md", path: `${MOCK_ROOT}/README.md`, kind: "file" },
+          { name: "src", path: `${MOCK_ROOT}/src`, kind: "dir" },
+        ];
+      case "fs:listFiles":
+        return [`${MOCK_ROOT}/README.md`, `${MOCK_ROOT}/src/main.ts`];
+      case "fs:readFile":
+        return { content: "# Web preview\nMock workspace for UI inspect.\n", binary: false };
+      case "pty:profiles":
+        return [
+          { id: "powershell", label: "Windows PowerShell", path: "powershell.exe" },
+          { id: "cmd", label: "Command Prompt", path: "cmd.exe" },
+        ];
+      case "pty:create":
+        return `web-pty-${Date.now()}`;
+      case "pty:write":
+      case "pty:resize":
+      case "pty:kill":
+        return true;
+      case "mcp:status":
+        return [];
+      case "mcp:activity":
+        return [];
+      case "mcp:outputDir":
+        return `${MOCK_ROOT}/.rlm/mcp-output`;
+      case "mcp:clearActivity":
+      case "mcp:refresh":
+        return true;
       case "chat:list":
       case "models:status":
         return [];
+      case "models:listProvider":
+        return [
+          { id: "llama3.2:latest", contextLength: 131072 },
+          { id: "qwen2.5-coder:7b", contextLength: 32768 },
+          { id: "nomic-embed-text", contextLength: null },
+          { id: "gpt-4.1-mini", contextLength: 128000 },
+        ];
+      case "git:info":
+        return { branch: "main", dirty: 0 };
       case "git:status":
-        return { branch: null, dirty: 0 };
+        return [];
+      case "git:branches":
+        return [{ name: "main", current: true, ahead: 0, behind: 0 }];
       case "team:state":
         return {
           profile: { name: "", email: "" },
