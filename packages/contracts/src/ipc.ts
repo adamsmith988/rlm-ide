@@ -102,7 +102,16 @@ export const IpcSchemas = {
   "memory:stats": z.object({}),
   "skills:list": z.object({}),
   "mcp:status": z.object({}),
+  "mcp:activity": z.object({}),
+  "mcp:clearActivity": z.object({}),
   "mcp:refresh": z.object({}),
+  "mcp:outputDir": z.object({}),
+  /** Reveal a path in the OS file manager (Explorer / Finder). */
+  "shell:reveal": z.object({ path: z.string().min(1).max(4000) }),
+  /** Open a local file with the OS default app. */
+  "shell:openPath": z.object({ path: z.string().min(1).max(4000) }),
+  /** Open an http(s) URL with the OS default browser. */
+  "shell:openExternal": z.object({ url: z.string().min(1).max(4000) }),
   "edits:list": z.object({}),
   "edits:resolve": z.object({ editId: z.string(), accept: z.boolean() }),
   "models:status": z.object({}),

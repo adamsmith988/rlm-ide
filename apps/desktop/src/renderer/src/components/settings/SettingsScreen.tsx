@@ -180,16 +180,27 @@ function SkillsMcpSection({ s }: { s: Settings }) {
           Add skill
         </button>
       </Section>
-      <Section title="MCP servers" hint="Each server is a local command (not a shell). The agent uses mcp.list and mcp.call. Do not put secrets in the environment box; it is saved in settings.">
+      <Section title="MCP servers" hint="stdio spawns a local command; http posts JSON-RPC to a URL; sse uses the classic remote event stream. The agent uses mcp.list and mcp.call. Do not put secrets in env/headers — they are saved in settings.">
         {mcp.map((sv) => {
           const st = statusFor(sv.id, sv.name);
           const live = sv.enabled ? (st?.error ? `error: ${st.error}` : st ? `${st.tools.length} tools` : "starting…") : "disabled";
+          const transport = sv.transport || "stdio";
+          const patchOne = (p: Partial<(typeof mcp)[number]>) => patch({ mcp: mcp.map((x) => (x.id === sv.id ? { ...x, ...p } : x)) });
           return (
             <div key={sv.id} className="mb-3 rounded-md border border-stroke border-line p-3" data-testid="mcp-editor">
               <div className="mb-2 flex flex-wrap items-center gap-2">
-                <Text value={sv.name} width={160} placeholder="Name" onChange={(v) => patch({ mcp: mcp.map((x) => (x.id === sv.id ? { ...x, name: v } : x)) })} />
-                <Text value={sv.command} width={220} mono placeholder="npx" onChange={(v) => patch({ mcp: mcp.map((x) => (x.id === sv.id ? { ...x, command: v } : x)) })} />
-                <Toggle value={sv.enabled} onChange={(v) => patch({ mcp: mcp.map((x) => (x.id === sv.id ? { ...x, enabled: v } : x)) })} />
+                <Text value={sv.name} width={140} placeholder="Name" onChange={(v) => patchOne({ name: v })} />
+                <select
+                  className="input h-8 w-[100px] px-2 font-code text-[12px]"
+                  value={transport}
+                  data-testid={`mcp-transport-${sv.id}`}
+                  onChange={(e) => patchOne({ transport: e.target.value as "stdio" | "http" | "sse" })}
+                >
+                  <option value="stdio">stdio</option>
+                  <option value="http">http</option>
+                  <option value="sse">sse</option>
+                </select>
+                <Toggle value={sv.enabled} onChange={(v) => patchOne({ enabled: v })} />
                 <span className="font-code text-[11px] text-dim" data-testid={`mcp-live-${sv.id}`}>
                   {live}
                 </span>
@@ -197,19 +208,54 @@ function SkillsMcpSection({ s }: { s: Settings }) {
                   Remove
                 </button>
               </div>
-              <Text value={sv.args} width={520} mono placeholder="Arguments, quoted when they contain spaces" onChange={(v) => patch({ mcp: mcp.map((x) => (x.id === sv.id ? { ...x, args: v } : x)) })} />
-              <textarea
-                className="input mt-2 min-h-[64px] w-full p-2 font-code text-[12px]"
-                value={sv.env}
-                placeholder={"KEY=value\n# no secrets"}
-                onChange={(e) => patch({ mcp: mcp.map((x) => (x.id === sv.id ? { ...x, env: e.target.value } : x)) })}
-              />
+              {transport === "stdio" ? (
+                <>
+                  <div className="mb-2 flex flex-wrap items-center gap-2">
+                    <Text value={sv.command} width={220} mono placeholder="npx" onChange={(v) => patchOne({ command: v })} />
+                    <Text value={sv.args} width={360} mono placeholder="Arguments, quoted when they contain spaces" onChange={(v) => patchOne({ args: v })} />
+                  </div>
+                  <textarea
+                    className="input min-h-[64px] w-full p-2 font-code text-[12px]"
+                    value={sv.env}
+                    placeholder={"KEY=value\n# no secrets"}
+                    onChange={(e) => patchOne({ env: e.target.value })}
+                  />
+                </>
+              ) : (
+                <>
+                  <Text value={sv.url ?? ""} width={520} mono placeholder="http://127.0.0.1:5178/mcp" onChange={(v) => patchOne({ url: v })} />
+                  <textarea
+                    className="input mt-2 min-h-[64px] w-full p-2 font-code text-[12px]"
+                    value={sv.headers ?? ""}
+                    placeholder={"Authorization=Bearer …\n# header KEY=value lines"}
+                    onChange={(e) => patchOne({ headers: e.target.value })}
+                  />
+                </>
+              )}
             </div>
           );
         })}
         <button
           className="btn btn-sm"
-          onClick={() => patch({ mcp: [...mcp, { id: crypto.randomUUID(), name: `server-${mcp.length + 1}`, command: "npx", args: "", env: "", enabled: false }] })}
+          onClick={() =>
+            patch({
+              mcp: [
+                ...mcp,
+                {
+                  id: crypto.randomUUID(),
+                  name: `server-${mcp.length + 1}`,
+                  transport: "stdio",
+                  command: "npx",
+                  args: "",
+                  env: "",
+                  url: "",
+                  headers: "",
+                  timeoutMs: 20000,
+                  enabled: false,
+                },
+              ],
+            })
+          }
         >
           Add MCP server
         </button>

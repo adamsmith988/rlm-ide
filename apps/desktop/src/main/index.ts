@@ -133,6 +133,9 @@ const orch = new OrchestratorHost((e: OrchestratorEvent) => {
     else if (e.type === "history-snapshot") {
       const root = fsService.current();
       work = root ? localHistory.snapshot(root, String(e.args.path ?? ""), String(e.args.content ?? "")) : Promise.resolve(null);
+    } else if (e.type === "mcp-save-image") {
+      const b64 = String(e.args.pngBase64 ?? "");
+      work = Promise.resolve(preview.saveImage(Buffer.from(b64, "base64")));
     } else if (e.type.startsWith("browser:")) {
       work = browser.agent(e.type.slice("browser:".length), e.args);
     } else return reply(false, null, `unknown host request ${e.type}`);
@@ -340,7 +343,10 @@ const ORCH_CHANNELS = new Set<IpcChannel>([
   "models:listProvider",
   "skills:list",
   "mcp:status",
+  "mcp:activity",
+  "mcp:clearActivity",
   "mcp:refresh",
+  "mcp:outputDir",
 ]);
 
 async function handle(channel: IpcChannel, payload: Record<string, unknown>): Promise<unknown> {
@@ -618,6 +624,25 @@ async function handle(channel: IpcChannel, payload: Record<string, unknown>): Pr
     }
     case "preview:create":
       return preview.create(String(payload.source), payload.kind as "html" | "svg" | "canvas");
+    case "shell:reveal": {
+      const p = path.resolve(String(payload.path));
+      if (!existsSync(p)) throw new Error(`path not found: ${p}`);
+      shell.showItemInFolder(p);
+      return true;
+    }
+    case "shell:openPath": {
+      const p = path.resolve(String(payload.path));
+      if (!existsSync(p)) throw new Error(`path not found: ${p}`);
+      const err = await shell.openPath(p);
+      if (err) throw new Error(err);
+      return true;
+    }
+    case "shell:openExternal": {
+      const url = String(payload.url);
+      if (!/^https?:\/\//i.test(url)) throw new Error("only http(s) URLs are allowed");
+      await shell.openExternal(url);
+      return true;
+    }
     case "browser:navigate":
       return browser.navigate(String(payload.url));
     case "browser:state":

@@ -185,12 +185,29 @@ function argSummary(args: Record<string, unknown>): string {
 function Tool({ b }: { b: Extract<Block, { kind: "tool" }> }) {
   const done = b.ok !== undefined;
   const result = typeof b.result === "string" ? b.result : JSON.stringify(b.result, null, 2);
-  const image = b.ok && b.result && typeof b.result === "object" ? (b.result as { image?: unknown }).image : undefined;
-  const shot = typeof image === "string" && /^rlm-attach:\/\/img\/[\w-]+\.png$/.test(image) ? image : null;
+  const obj = b.ok && b.result && typeof b.result === "object" ? (b.result as { image?: unknown; savedPath?: unknown; viewHint?: unknown }) : null;
+  const image = obj?.image;
+  const savedPath = typeof obj?.savedPath === "string" ? obj.savedPath : null;
+  const shot =
+    typeof image === "string" &&
+    (/^rlm-attach:\/\/img\/[\w-]+\.png$/.test(image) || /^data:image\/(png|jpeg|gif|webp);base64,/i.test(image))
+      ? image
+      : null;
   return (
     <Depth path={b.agentPath}>
       <div data-call-id={b.call.callId}>
-      {shot && <img src={shot} alt="Browser screenshot" className="md-img mb-1" />}
+      {shot && <img src={shot} alt="Tool result" className="md-img mb-1" />}
+      {savedPath && (
+        <div className="mb-1 flex flex-wrap items-center gap-2 px-1 text-[11px] text-dim">
+          <span className="mono truncate">{savedPath}</span>
+          <button type="button" className="btn btn-sm" onClick={() => void call("shell:openPath", { path: savedPath })}>
+            Open
+          </button>
+          <button type="button" className="btn btn-sm" onClick={() => void call("shell:reveal", { path: savedPath })}>
+            Reveal
+          </button>
+        </div>
+      )}
       <Disclosure
         icon={<IWrench size={13} />}
         tone={b.ok === false ? "err" : undefined}

@@ -30,6 +30,7 @@ import {
 import { cpuThreads } from "@rlm/inference/src/cpu";
 import { BgeM3Embedder } from "@rlm/inference/src/embed_bge";
 import { McpHub } from "./mcp";
+import { McpActivityLog, materializeMcpResult } from "./mcp_artifacts";
 import { SkillHub } from "./skills";
 
 interface ParentPort {
@@ -47,7 +48,66 @@ const parent = (process as unknown as { parentPort: ParentPort }).parentPort;
 const post = (m: unknown) => parent.postMessage(m);
 const log = new ConsoleLogger();
 const mcp = new McpHub((m) => log.info(m));
+const mcpActivity = new McpActivityLog();
 const skills = new SkillHub();
+
+async function mcpCallNormalized(server: string, name: string, args: Record<string, unknown>): Promise<unknown> {
+  const started = Date.now();
+  try {
+    const raw = await mcp.call(server, name, args);
+    const text = typeof raw === "string" ? raw : raw && typeof raw === "object" && "text" in raw ? String((raw as { text: string }).text ?? "") : JSON.stringify(raw);
+    const images =
+      raw && typeof raw === "object" && "images" in raw && Array.isArray((raw as { images: unknown }).images)
+        ? ((raw as { images: Array<{ mimeType: string; data: string }> }).images ?? [])
+        : [];
+    const normalized = await materializeMcpResult({
+      workspaceRoot: workspace?.root() ?? null,
+      server,
+      tool: name,
+      text,
+      images,
+      attach: async (buf) => {
+        try {
+          const r = (await hostRequest("mcp-save-image", { pngBase64: buf.toString("base64") })) as { url: string; file: string } | null;
+          return r;
+        } catch {
+          return null;
+        }
+      },
+    });
+    mcpActivity.push({
+      id: newId(),
+      at: Date.now(),
+      server,
+      tool: name,
+      ok: true,
+      durationMs: Date.now() - started,
+      textPreview: (normalized.text || "").slice(0, 240),
+      savedPath: normalized.savedPath ?? null,
+      image: normalized.image ?? null,
+      error: null,
+      argsPreview: JSON.stringify(args).slice(0, 2000),
+    });
+    /* Never return raw base64 image blobs into the turn transcript. */
+    return normalized;
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    mcpActivity.push({
+      id: newId(),
+      at: Date.now(),
+      server,
+      tool: name,
+      ok: false,
+      durationMs: Date.now() - started,
+      textPreview: "",
+      savedPath: null,
+      image: null,
+      error: msg,
+      argsPreview: JSON.stringify(args).slice(0, 2000),
+    });
+    throw e;
+  }
+}
 
 let settings: Settings = Settings.parse({});
 let keys: Record<string, string> = {};
@@ -229,7 +289,7 @@ function init(i: Record<string, unknown>): void {
       browser: (op, args) => hostRequest(`browser:${op}`, args),
       mcp: {
         list: async () => mcp.status(),
-        call: (server, name, args) => mcp.call(server, name, args),
+        call: (server, name, args) => mcpCallNormalized(server, name, args),
       },
       skills: {
         list: () => skills.list(),
@@ -310,9 +370,19 @@ const methods: Record<string, Handler> = {
   },
   "skills:list": () => skills.list(),
   "mcp:status": () => mcp.status(),
+  "mcp:activity": () => mcpActivity.list(),
+  "mcp:clearActivity": () => {
+    mcpActivity.clear();
+    return true;
+  },
   "mcp:refresh": async () => {
     await mcp.sync(settings.mcp);
     return mcp.status();
+  },
+  "mcp:outputDir": () => {
+    const root = workspace?.root();
+    if (!root) return null;
+    return path.join(root, ".rlm", "mcp-output");
   },
   "kernel:sandbox": () => kernels!.sandboxInfo(),
   "chat:list": () => orch!.listChats(),

@@ -41,7 +41,7 @@ describe("settings migration", () => {
 
   it("maps autoApplyEdits to applyEdits on v5 and fills editor/files/search/terminal", () => {
     const auto = Settings.parse(migrateSettings({ settingsVersion: 4, tools: { autoApplyEdits: true } }));
-    expect(auto.settingsVersion).toBe(5);
+    expect(auto.settingsVersion).toBe(SETTINGS_VERSION);
     expect(auto.tools.applyEdits).toBe("auto");
     expect(auto.editor.tabSize).toBe(2);
     expect(auto.files.autoSave).toBe("off");
@@ -50,6 +50,36 @@ describe("settings migration", () => {
 
     const ask = Settings.parse(migrateSettings({ settingsVersion: 4, tools: { autoApplyEdits: false } }));
     expect(ask.tools.applyEdits).toBe("ask");
+  });
+
+  it("marks legacy MCP servers as stdio and fills http fields on v6", () => {
+    const s = Settings.parse(
+      migrateSettings({
+        settingsVersion: 5,
+        mcp: [{ id: "m1", name: "memory", command: "npx", args: "-y @modelcontextprotocol/server-memory", env: "", enabled: true }],
+      }),
+    );
+    expect(s.settingsVersion).toBe(SETTINGS_VERSION);
+    expect(s.mcp[0]).toMatchObject({
+      transport: "stdio",
+      command: "npx",
+      url: "",
+      headers: "",
+      timeoutMs: 20000,
+    });
+  });
+
+  it("accepts http and sse MCP servers", () => {
+    const http = Settings.parse({
+      mcp: [{ id: "h", name: "aiva", transport: "http", url: "http://127.0.0.1:5178/mcp", enabled: true }],
+    });
+    expect(http.mcp[0]).toMatchObject({ transport: "http", url: "http://127.0.0.1:5178/mcp", command: "" });
+
+    const sse = Settings.parse({
+      mcp: [{ id: "s", name: "remote", transport: "sse", url: "https://api.example.com/mcp/sse", headers: "Authorization=Bearer x", enabled: true }],
+    });
+    expect(sse.mcp[0].transport).toBe("sse");
+    expect(sse.mcp[0].headers).toContain("Authorization=");
   });
 });
 

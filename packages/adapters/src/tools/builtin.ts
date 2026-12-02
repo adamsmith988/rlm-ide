@@ -596,7 +596,9 @@ function mcpTools(mcp: NonNullable<ToolHostServices["mcp"]>): ToolImpl[] {
       {
         id: "mcp.call",
         group: "mcp",
-        description: "Call a tool on a configured MCP server. Use mcp.list() for server and tool names. arguments is a dict of that tool's parameters.",
+        description:
+          "Call a tool on a configured MCP server. Use mcp.list() for server and tool names. arguments is a dict of that tool's parameters. " +
+          "Visual results are saved under <workspace>/.rlm/mcp-output/<server>/ and shown in the MCP bottom panel — never invent a View Screenshot button.",
         parameters: {
           type: "object",
           properties: {
@@ -606,7 +608,7 @@ function mcpTools(mcp: NonNullable<ToolHostServices["mcp"]>): ToolImpl[] {
           },
           required: ["server", "name"],
         },
-        returns: "text",
+        returns: "dict(text, image?, savedPath?, savedPaths, server, tool, viewHint)",
         sideEffects: true,
       },
       (a) => mcp.call(String(a.server), String(a.name), (a.arguments as Record<string, unknown>) ?? {}),

@@ -83,16 +83,41 @@ export const SkillConfig = z.object({
 });
 export type SkillConfig = z.infer<typeof SkillConfig>;
 
-/** A local MCP server the agent can call. The command is spawned directly, not through a shell. */
-export const McpServerConfig = z.object({
-  id: z.string().min(1).max(80),
-  name: z.string().min(1).max(60),
-  command: z.string().min(1).max(500),
-  args: z.string().max(2000).default(""),
-  /** KEY=VALUE lines. Stored in settings, so keep secrets out of here. */
-  env: z.string().max(8000).default(""),
-  enabled: z.boolean().default(true),
-});
+/**
+ * MCP server the agent can call via mcp.list / mcp.call.
+ * - stdio: local command (spawned directly, not through a shell)
+ * - http: JSON-RPC over HTTP POST (e.g. http://127.0.0.1:5178/mcp)
+ * - sse: classic remote MCP (SSE event stream + HTTP POST messages)
+ */
+export const McpServerConfig = z
+  .object({
+    id: z.string().min(1).max(80),
+    name: z.string().min(1).max(60),
+    transport: z.enum(["stdio", "http", "sse"]).default("stdio"),
+    /** stdio: executable name or path */
+    command: z.string().max(500).default(""),
+    /** stdio: argument string (quoted pieces kept together) */
+    args: z.string().max(2000).default(""),
+    /** stdio: KEY=VALUE lines. Stored in settings — keep secrets out. */
+    env: z.string().max(8000).default(""),
+    /** http/sse: endpoint URL */
+    url: z.string().max(2000).default(""),
+    /** http/sse: KEY=VALUE request headers (e.g. Authorization=Bearer …) */
+    headers: z.string().max(8000).default(""),
+    /** Per-RPC timeout in ms (http/sse; stdio initialize uses its own caps). */
+    timeoutMs: z.number().int().min(1000).max(300000).default(20000),
+    enabled: z.boolean().default(true),
+  })
+  .superRefine((v, ctx) => {
+    if (!v.enabled) return; /* drafts may be incomplete until the user turns them on */
+    if (v.transport === "stdio") {
+      if (!v.command.trim()) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message: "stdio MCP servers need a command", path: ["command"] });
+      }
+    } else if (!/^https?:\/\/\S+$/i.test(v.url.trim())) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: `${v.transport} MCP servers need an http(s) url`, path: ["url"] });
+    }
+  });
 export type McpServerConfig = z.infer<typeof McpServerConfig>;
 
 export const MemorySettings = z.object({
@@ -288,7 +313,7 @@ export const AppearanceSettings = z.object({
 export type AppearanceSettings = z.infer<typeof AppearanceSettings>;
 
 /** Bumped when a default changes meaning; `migrateSettings` moves older files forward. */
-export const SETTINGS_VERSION = 5;
+export const SETTINGS_VERSION = 6;
 
 export const Settings = z.object({
   settingsVersion: z.number().int().default(SETTINGS_VERSION),
@@ -455,6 +480,24 @@ export function migrateSettings(raw: unknown): unknown {
       tools.applyEdits = tools.autoApplyEdits === true ? "auto" : "ask";
     }
     out.tools = tools;
+  }
+  if (from < 6) {
+    // v6: MCP servers gain transport (stdio|http|sse); legacy entries are stdio.
+    const mcpRaw = (out.mcp as unknown[] | undefined) ?? (r.mcp as unknown[] | undefined) ?? [];
+    if (Array.isArray(mcpRaw)) {
+      out.mcp = mcpRaw.map((entry) => {
+        if (!entry || typeof entry !== "object" || Array.isArray(entry)) return entry;
+        const e = { ...(entry as Record<string, unknown>) };
+        if (e.transport === undefined) e.transport = "stdio";
+        if (e.url === undefined) e.url = "";
+        if (e.headers === undefined) e.headers = "";
+        if (e.timeoutMs === undefined) e.timeoutMs = 20000;
+        if (e.command === undefined) e.command = "";
+        if (e.args === undefined) e.args = "";
+        if (e.env === undefined) e.env = "";
+        return e;
+      });
+    }
   }
   return out;
 }

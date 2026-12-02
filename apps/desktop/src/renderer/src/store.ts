@@ -46,7 +46,7 @@ export interface AppState {
   sidebar: boolean;
   bottom: boolean;
   agent: boolean;
-  bottomTab: "terminal" | "problems" | "output";
+  bottomTab: "terminal" | "problems" | "output" | "mcp";
   tabs: Tab[];
   activeTab: string | null;
   /** Side-by-side editor groups. */
@@ -467,6 +467,17 @@ export const useApp = create<AppState>((set, get) => ({
       if (ev.type === "tool_call" && ev.call.toolId === "shell.run") {
         const cmd = String(ev.call.args.command ?? "").replace(/\s+/g, " ").slice(0, 200);
         notifyPinnedAgentTerminal(`shell.run: ${cmd}`);
+      }
+      if (ev.type === "tool_call" && ev.call.toolId === "mcp.call") {
+        patch.bottom = true;
+        patch.bottomTab = "mcp";
+      }
+      if (ev.type === "tool_result") {
+        const tool = next[i]?.blocks.find((b) => b.kind === "tool" && b.call.callId === ev.callId);
+        if (tool?.kind === "tool" && tool.call.toolId === "mcp.call") {
+          patch.bottom = true;
+          patch.bottomTab = "mcp";
+        }
       }
       set(patch);
       if (ev.type === "pending_edit") {

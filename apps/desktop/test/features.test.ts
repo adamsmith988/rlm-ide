@@ -1,9 +1,24 @@
+import { createServer } from "node:http";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
+import type { McpServerConfig } from "@rlm/contracts";
 import { applyEvent, settleApprovals, type UiMessage } from "../src/renderer/src/chat/model";
 import { McpHub, parseEnv, splitArgs } from "../src/orchestrator/mcp";
+
+function stdioCfg(partial: Partial<McpServerConfig> & Pick<McpServerConfig, "id" | "name" | "command">): McpServerConfig {
+  return {
+    transport: "stdio",
+    args: "",
+    env: "",
+    url: "",
+    headers: "",
+    timeoutMs: 20000,
+    enabled: true,
+    ...partial,
+  };
+}
 
 function msg(): UiMessage {
   return { id: "m", turnId: "t", role: "assistant", text: "", status: "running", blocks: [], lastSeq: 0 };
@@ -98,8 +113,10 @@ process.stdin.on("data", (d) => {
   async function use(name: string, script: string, expectText: string) {
     const hub = new McpHub(() => undefined);
     try {
-      await hub.sync([{ id: name, name, command: process.execPath, args: script, env: "", enabled: true }]);
-      expect(hub.status()[0]?.tools.map((t) => t.name)).toEqual(["ping"]);
+      await hub.sync([stdioCfg({ id: name, name, command: process.execPath, args: script })]);
+      const st = hub.status()[0];
+      expect(st?.error, st?.error ?? "no error").toBeNull();
+      expect(st?.tools.map((t) => t.name)).toEqual(["ping"]);
       expect(await hub.call(name, "ping", {})).toBe(expectText);
     } finally {
       hub.stopAll();
@@ -112,4 +129,66 @@ process.stdin.on("data", (d) => {
   });
 
   afterAll(() => rmSync(dir, { recursive: true, force: true }));
+});
+
+describe("mcp http", () => {
+  it("lists tools, returns text, and preserves image content blocks", async () => {
+    const server = createServer((req, res) => {
+      if (req.method !== "POST") {
+        res.writeHead(405);
+        res.end();
+        return;
+      }
+      const chunks: Buffer[] = [];
+      req.on("data", (c) => chunks.push(c));
+      req.on("end", () => {
+        const msg = JSON.parse(Buffer.concat(chunks).toString("utf8")) as { id?: number; method?: string };
+        let result: unknown = {};
+        if (msg.method === "initialize") {
+          result = { protocolVersion: "2024-11-05", capabilities: { tools: {} }, serverInfo: { name: "mock", version: "1" } };
+        } else if (msg.method === "tools/list") {
+          result = { tools: [{ name: "shot", description: "screenshot" }] };
+        } else if (msg.method === "tools/call") {
+          result = {
+            content: [
+              { type: "text", text: '{"ok":true}' },
+              { type: "image", data: "aaa", mimeType: "image/png" },
+            ],
+          };
+        }
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result }));
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const addr = server.address();
+    if (!addr || typeof addr === "string") throw new Error("no port");
+    const url = `http://127.0.0.1:${addr.port}/mcp`;
+    const hub = new McpHub(() => undefined);
+    try {
+      await hub.sync([
+        {
+          id: "http1",
+          name: "http1",
+          transport: "http",
+          command: "",
+          args: "",
+          env: "",
+          url,
+          headers: "",
+          timeoutMs: 10000,
+          enabled: true,
+        },
+      ]);
+      expect(hub.status()[0]?.tools.map((t) => t.name)).toEqual(["shot"]);
+      const out = await hub.call("http1", "shot", {});
+      expect(out).toMatchObject({
+        text: '{"ok":true}',
+        images: [{ mimeType: "image/png", data: "aaa" }],
+      });
+    } finally {
+      hub.stopAll();
+      await new Promise<void>((resolve, reject) => server.close((e) => (e ? reject(e) : resolve())));
+    }
+  });
 });
