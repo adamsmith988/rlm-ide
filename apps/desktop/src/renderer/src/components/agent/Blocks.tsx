@@ -3,6 +3,7 @@ import { call, errText } from "../../api";
 import type { Block } from "../../chat/model";
 import { useApp } from "../../store";
 import { Markdown } from "../../ui/Markdown";
+import { DebugWaitCard, PlanCard, QuestionCard } from "./ModeCards";
 import { IBrain, ICheck, IChevron, ICode, IEdit, ISpark, IWrench } from "../../ui/icons";
 
 type ToolBlock = Extract<Block, { kind: "tool" }>;
@@ -63,6 +64,12 @@ export const BlockView = memo(function BlockView({ block, running, last }: { blo
       return <Tool b={block} />;
     case "approval":
       return <Approval b={block} />;
+    case "question":
+      return <QuestionCard b={block} />;
+    case "plan":
+      return <PlanCard b={block} />;
+    case "debug_wait":
+      return <DebugWaitCard b={block} />;
     case "compaction":
       return <Compaction b={block} />;
     case "memory":
@@ -159,14 +166,14 @@ function Cell({ b, tools = [] }: { b: Extract<Block, { kind: "cell" }>; tools?: 
       >
         <pre className="selectable mono m-0 max-h-[280px] overflow-auto bg-surface-2 px-3 py-2 text-[11.5px] leading-[1.55]">{b.code}</pre>
         {tools.length > 0 && (
-          <div className="flex flex-col gap-1 border-b border-line px-2 py-2">
+          <div className="divide-y divide-line border-t border-line bg-surface">
             {tools.map((t) => (
-              <Tool key={t.call.callId} b={t} />
+              <Tool key={t.call.callId} b={t} nested />
             ))}
           </div>
         )}
         {(b.output || b.error) && (
-          <pre className="selectable mono m-0 max-h-[220px] overflow-auto px-3 py-2 text-[11.5px] leading-[1.55] text-dim">
+          <pre className="selectable mono m-0 max-h-[220px] overflow-auto border-t border-line px-3 py-2 text-[11.5px] leading-[1.55] text-dim">
             {b.output}
             {b.error && <span className="text-err">{(b.output ? "\n" : "") + b.error}</span>}
           </pre>
@@ -182,7 +189,8 @@ function argSummary(args: Record<string, unknown>): string {
   return typeof v === "string" ? v : v === undefined ? "" : JSON.stringify(v);
 }
 
-function Tool({ b }: { b: Extract<Block, { kind: "tool" }> }) {
+function Tool({ b, nested = false }: { b: Extract<Block, { kind: "tool" }>; nested?: boolean }) {
+  const [open, setOpen] = useState(false);
   const done = b.ok !== undefined;
   const result = typeof b.result === "string" ? b.result : JSON.stringify(b.result, null, 2);
   const obj = b.ok && b.result && typeof b.result === "object" ? (b.result as { image?: unknown; savedPath?: unknown; viewHint?: unknown }) : null;
@@ -193,9 +201,8 @@ function Tool({ b }: { b: Extract<Block, { kind: "tool" }> }) {
     (/^rlm-attach:\/\/img\/[\w-]+\.png$/.test(image) || /^data:image\/(png|jpeg|gif|webp);base64,/i.test(image))
       ? image
       : null;
-  return (
-    <Depth path={b.agentPath}>
-      <div data-call-id={b.call.callId}>
+  const media = (
+    <>
       {shot && <img src={shot} alt="Tool result" className="md-img mb-1" />}
       {savedPath && (
         <div className="mb-1 flex flex-wrap items-center gap-2 px-1 text-[11px] text-dim">
@@ -208,6 +215,43 @@ function Tool({ b }: { b: Extract<Block, { kind: "tool" }> }) {
           </button>
         </div>
       )}
+    </>
+  );
+  const right = (
+    <span className="flex shrink-0 items-center gap-2 text-[11px] text-faint">
+      {b.deduped && <span>cached</span>}
+      {b.durationMs !== undefined && <span>{b.durationMs}ms</span>}
+      {!done ? <span className="pulse">…</span> : b.ok ? <ICheck size={13} className="text-ok" /> : <span className="text-err">error</span>}
+    </span>
+  );
+  if (nested) {
+    return (
+      <div data-call-id={b.call.callId} className="px-3 py-1.5" data-testid="nested-tool-row">
+        {media}
+        <div className="flex items-center gap-2 text-[11.5px]">
+          <button type="button" className="flex min-w-0 flex-1 items-center gap-1.5 text-left" onClick={() => setOpen((v) => !v)}>
+            <IChevron size={11} className="shrink-0 text-faint" style={{ transform: open ? "rotate(90deg)" : undefined, transition: "transform .12s" }} />
+            <IWrench size={12} className="shrink-0 text-dim" />
+            <span className="font-semibold" style={{ color: b.ok === false ? "var(--err)" : undefined }}>
+              {b.call.toolId}
+            </span>
+            <span className="mono min-w-0 flex-1 truncate text-[11px] text-dim">{argSummary(b.call.args).slice(0, 80)}</span>
+          </button>
+          {right}
+        </div>
+        {open && (
+          <div className="mt-1.5 border-l-2 border-line pl-2.5">
+            <pre className="selectable mono m-0 max-h-[120px] overflow-auto bg-surface-2 px-2 py-1.5 text-[11px]">{JSON.stringify(b.call.args, null, 2)}</pre>
+            {done && <pre className="selectable mono mt-1 max-h-[240px] overflow-auto px-2 py-1 text-[11px] text-dim">{(result ?? "").slice(0, 20000)}</pre>}
+          </div>
+        )}
+      </div>
+    );
+  }
+  return (
+    <Depth path={b.agentPath}>
+      <div data-call-id={b.call.callId}>
+      {media}
       <Disclosure
         icon={<IWrench size={13} />}
         tone={b.ok === false ? "err" : undefined}
@@ -216,13 +260,7 @@ function Tool({ b }: { b: Extract<Block, { kind: "tool" }> }) {
             <span className="font-semibold">{b.call.toolId}</span> <span className="mono text-[11px] text-dim">{argSummary(b.call.args).slice(0, 80)}</span>
           </span>
         }
-        right={
-          <span className="flex shrink-0 items-center gap-2 text-[11px] text-faint">
-            {b.deduped && <span>cached</span>}
-            {b.durationMs !== undefined && <span>{b.durationMs}ms</span>}
-            {!done ? <span className="pulse">…</span> : b.ok ? <ICheck size={13} className="text-ok" /> : <span className="text-err">error</span>}
-          </span>
-        }
+        right={right}
       >
         <pre className="selectable mono m-0 max-h-[120px] overflow-auto bg-surface-2 px-3 py-2 text-[11px]">{JSON.stringify(b.call.args, null, 2)}</pre>
         {done && <pre className="selectable mono m-0 max-h-[240px] overflow-auto px-3 py-2 text-[11px] text-dim">{(result ?? "").slice(0, 20000)}</pre>}
@@ -332,6 +370,9 @@ function Memory({ b }: { b: Extract<Block, { kind: "memory" }> }) {
 }
 
 export function SubAgent({ b, work, onChat }: { b: Extract<Block, { kind: "subagent" }>; work?: RenderBlock[]; onChat?: () => void }) {
+  // Build tasks start with `Plan todo id: <id>`: the chip shows which todo this sub-agent carries and its live state.
+  const todoId = /Plan todo id:\s*([\w.-]+)/.exec(b.task)?.[1];
+  const todoStatus = useApp((s) => (todoId && s.chatId ? s.plans[s.chatId]?.todos.find((t) => t.id === todoId)?.status : undefined));
   return (
     <div style={{ marginLeft: Math.max(0, b.parentPath.length - 1) * 14 }} data-testid="subagent" data-agent-id={b.agentId}>
       <Disclosure
@@ -340,7 +381,14 @@ export function SubAgent({ b, work, onChat }: { b: Extract<Block, { kind: "subag
         tone={b.done && !b.ok ? "err" : undefined}
         label={
           <span>
-            <span className="font-semibold">Sub-agent</span> <span className="text-dim">{b.task.slice(0, 90)}</span>
+            <span className="font-semibold">Sub-agent</span>{" "}
+            {todoId && (
+              <span className="mono rounded-full border border-line px-2 py-[1px] text-[10.5px] text-dim" data-testid="subagent-todo" data-status={todoStatus ?? ""}>
+                todo {todoId}
+                {todoStatus ? ` · ${todoStatus.replace("_", " ")}` : ""}
+              </span>
+            )}{" "}
+            <span className="text-dim">{b.task.replace(/Plan todo id:\s*[\w.-]+\s*/, "").slice(0, 90)}</span>
           </span>
         }
         right={

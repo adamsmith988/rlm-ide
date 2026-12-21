@@ -3,10 +3,14 @@ import { mkdirSync } from "node:fs";
 import path from "node:path";
 import m001 from "./migrations/001_init.sql?raw";
 import m002 from "./migrations/002_chat_workspace.sql?raw";
+import m003 from "./migrations/003_plan_runs.sql?raw";
+import m004 from "./migrations/004_plan_fingerprint.sql?raw";
 
 const MIGRATIONS: Array<{ version: number; sql: string }> = [
   { version: 1, sql: m001 },
   { version: 2, sql: m002 },
+  { version: 3, sql: m003 },
+  { version: 4, sql: m004 },
 ];
 
 export interface Db {
@@ -40,7 +44,7 @@ export function openDb(file: string, vecExtensionPath: string | null): Db {
         raw.exec("COMMIT");
         continue;
       }
-      raw.exec(m.sql);
+      raw.exec(m.sql.replace(/^\uFEFF/, ""));
       raw.prepare("INSERT INTO schema_version (version) VALUES (?)").run(m.version);
       raw.exec("COMMIT");
     } catch (e) {

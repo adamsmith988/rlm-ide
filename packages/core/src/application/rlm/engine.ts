@@ -22,7 +22,8 @@ import { summarizeInChunks } from "../session_compactor";
 import { renderToolSurface } from "../tool_surface";
 import type { ToolExecutor, TurnToolScope } from "../tool_executor";
 import { newId } from "../memory_service";
-import { CellFenceFilter, extractCells, retriedCell, retriedCellText, sameErrorHint, stripCells, stripThinking, syntaxHint, timeoutHint, unclosedCellAt, type FailedCell } from "./cells";
+import { isReadOnlySurface, WRITE_TOOL_IDS } from "../../domain/modes";
+import { CellFenceFilter, extractCells, findUnfencedToolCall, retriedCell, retriedCellText, sameErrorHint, stripCells, stripThinking, syntaxHint, timeoutHint, unclosedCellAt, type FailedCell } from "./cells";
 import { buildMessages, estimate, toUnits, truncateOldOutputs, type HostBlocks } from "./transcript";
 import { ReplyGuard, type CutReason } from "./guard";
 
@@ -40,6 +41,8 @@ export interface RlmTurnInput {
   compact: CompactSettings;
   toolIds: Set<string>;
   subagentToolIds: Set<string>;
+  /** The main agent's kernel has `spawn_agents` (Agent and Multitask modes). */
+  allowSpawn?: boolean;
   workspaceRoot: string;
   signal: AbortSignal;
   emit: (e: TurnEventBody) => void;
@@ -70,8 +73,12 @@ interface Session {
   kernel: KernelSession | null;
   /** Folder the kernel was started in; a kernel never serves another project. */
   kernelRoot?: string;
+  /** Tool surface the kernel was started with; a different one (another mode) starts a new kernel. */
+  kernelSig?: string;
   lastTurnIdx: number;
   depth: number;
+  /** A sub-agent's place in the concurrency limits. */
+  slot?: ChildSlot;
   /** The kernel outlives turns; host requests are routed through the turn currently running. */
   binding?: TurnBinding;
   /** Tool notices raised while the current cell runs. */
@@ -127,19 +134,47 @@ function promptLimits(input: RlmTurnInput): { trigger: number; inputLimit: numbe
 class Semaphore {
   private active = 0;
   private readonly waiters: Array<() => void> = [];
-  constructor(private readonly max: number) {}
+  constructor(public max: number) {}
   async acquire(): Promise<() => void> {
-    if (this.active >= this.max) await new Promise<void>((r) => this.waiters.push(r));
+    while (this.active >= this.max) await new Promise<void>((r) => this.waiters.push(r));
     this.active++;
+    let done = false;
     return () => {
+      if (done) return;
+      done = true;
       this.active--;
       this.waiters.shift()?.();
     };
   }
 }
 
+/** One running sub-agent's place in the limits (this turn's and the engine-wide one). A sub-agent that waits for its own
+ * helpers hands its place back meanwhile (`pause`) and takes one again afterwards (`resume`); otherwise a full set of
+ * parents, each waiting for a child that cannot start, would never finish. Places are always taken in the same order. */
+class ChildSlot {
+  private releases: Array<() => void> = [];
+  constructor(private readonly sems: readonly Semaphore[]) {}
+  async take(): Promise<void> {
+    const got: Array<() => void> = [];
+    for (const s of this.sems) got.push(await s.acquire());
+    this.releases = got;
+  }
+  pause(): void {
+    this.release();
+  }
+  resume(): Promise<void> {
+    return this.take();
+  }
+  release(): void {
+    const r = this.releases;
+    this.releases = [];
+    for (const f of r.reverse()) f();
+  }
+}
 export class RlmEngine {
   private readonly sessions = new Map<string, Session>();
+  /** Engine-wide cap on running sub-agents: every sub-agent starts its own kernel, and several chats may build at once. */
+  private readonly globalChildren = new Semaphore(6);
 
   constructor(private readonly deps: RlmEngineDeps) {}
 
@@ -196,6 +231,7 @@ export class RlmEngine {
     const { session, restored } = await this.acquireSession(input);
     if (restored !== "warm") input.emit({ type: "status", text: `RLM session restored (${restored})` });
     const children = new Semaphore(input.rlm.maxConcurrentChildren);
+    this.globalChildren.max = Math.min(32, Math.max(this.globalChildren.max, input.rlm.maxConcurrentChildren * 2));
     session.entries.push({ kind: "user", text: await this.userEntryText(session, input, children), turnIdx: input.turnIdx });
     try {
       const out = await this.loop(session, input, [], input.toolIds, children);
@@ -241,24 +277,47 @@ export class RlmEngine {
     }).trim();
   }
 
-  private systemPrompt(toolIds: Set<string>, depth: number, rlm: RlmSettings, compact = false): string {
+  /** Whether this agent's kernel gets `spawn_agents`: sub-agents always may (depth permitting); the main agent only in modes that delegate. */
+  private spawnOffered(depth: number, input: RlmTurnInput): boolean {
+    return depth > 0 ? true : input.allowSpawn !== false;
+  }
+
+  private systemPrompt(toolIds: Set<string>, depth: number, rlm: RlmSettings, compact = false, spawn = true): string {
     const tools = this.deps.tools().filter((t) => toolIds.has(t.id));
-    return render(this.deps.prompts.get(depth === 0 ? "rlm/system.md" : "rlm/subagent.md"), {
+    let template: string;
+    if (depth === 0 && isReadOnlySurface(toolIds)) {
+      try {
+        template = this.deps.prompts.get("rlm/system_readonly.md");
+      } catch {
+        template = this.deps.prompts.get("rlm/system.md");
+      }
+    } else {
+      template = this.deps.prompts.get(depth === 0 ? "rlm/system.md" : "rlm/subagent.md");
+    }
+    return render(template, {
       tool_surface: renderToolSurface(tools, compact),
       max_depth: String(rlm.maxSubagentDepth),
-      can_spawn: depth < rlm.maxSubagentDepth ? "yes" : "no",
+      can_spawn: spawn && depth < rlm.maxSubagentDepth ? "yes" : "no",
     });
   }
 
   private async ensureKernel(session: Session, input: RlmTurnInput, agentPath: string[], toolIds: Set<string>, children: Semaphore): Promise<KernelSession> {
     session.binding = { input, agentPath, toolIds, children };
-    if (session.kernel?.isAlive() && session.kernelRoot === input.workspaceRoot) return session.kernel;
+    const readOnly = isReadOnlySurface(toolIds);
+    const spawn = this.spawnOffered(session.depth, input);
+    const sig = `${readOnly ? "ro" : "rw"}|${spawn ? "spawn" : "nospawn"}|${[...toolIds].sort().join(",")}`;
+    if (session.kernel?.isAlive() && session.kernelRoot === input.workspaceRoot && session.kernelSig === sig) return session.kernel;
     await session.kernel?.shutdown().catch(() => undefined);
-    const tools = this.deps.tools().filter((t) => toolIds.has(t.id));
+    // A read-only kernel still gets stubs for the write tools: a call reaches the host, which answers with the mode's own
+    // refusal (what to do instead) rather than a bare AttributeError. The prompt lists only the tools the mode allows.
+    const tools = this.deps.tools().filter((t) => toolIds.has(t.id) || (readOnly && WRITE_TOOL_IDS.has(t.id)));
     session.kernelRoot = input.workspaceRoot;
+    session.kernelSig = sig;
     session.kernel = await this.deps.kernels.create({
       cwd: input.workspaceRoot,
       tools,
+      readOnly,
+      spawn,
       outputLimitChars: input.rlm.cellOutputLimitChars,
       onHostRequest: async (type, payload) => {
         const b = session.binding;
@@ -275,9 +334,17 @@ export class RlmEngine {
           if (session.depth >= input.rlm.maxSubagentDepth) return { ok: false, error: `sub-agent depth limit (${input.rlm.maxSubagentDepth}) reached` };
           const tasks = Array.isArray(payload.tasks) ? payload.tasks.map(String) : [];
           const requested = Array.isArray(payload.tool_ids) ? new Set(payload.tool_ids.map(String)) : null;
-          const childTools = new Set([...input.subagentToolIds].filter((t) => toolIds.has(t) && (!requested || requested.has(t))));
-          const results = await Promise.all(tasks.map((task) => this.runChild(session, input, agentPath, task, childTools, children)));
-          return { ok: true, result: results };
+          if (session.depth === 0 && input.allowSpawn === false) return { ok: false, error: "spawn_agents is not available in this mode" };
+          // The main agent's own limits (Multitask: read-only) do not cap its sub-agents, which carry the mode's worker tool set.
+          // Deeper sub-agents are held to what their parent has.
+          const childTools = new Set([...input.subagentToolIds].filter((t) => (session.depth === 0 || toolIds.has(t)) && (!requested || requested.has(t))));
+          session.slot?.pause();
+          try {
+            const results = await Promise.all(tasks.map((task) => this.runChild(session, input, agentPath, task, childTools, children)));
+            return { ok: true, result: results };
+          } finally {
+            await session.slot?.resume();
+          }
         }
         return { ok: false, error: `unknown host request '${type}'` };
       },
@@ -286,11 +353,12 @@ export class RlmEngine {
   }
 
   private async runChild(parent: Session, input: RlmTurnInput, parentPath: string[], task: string, toolIds: Set<string>, children: Semaphore): Promise<string> {
-    const release = await children.acquire();
+    const slot = new ChildSlot([children, this.globalChildren]);
+    await slot.take();
     const agentId = newId("agent");
     const path = [...parentPath, agentId];
     input.emit({ type: "subagent_started", agentId, parentPath, task });
-    const child: Session = { chatId: `${parent.chatId}/${agentId}`, entries: [{ kind: "user", text: task, turnIdx: input.turnIdx }], kernel: null, lastTurnIdx: input.turnIdx, depth: parent.depth + 1 };
+    const child: Session = { chatId: `${parent.chatId}/${agentId}`, entries: [{ kind: "user", text: task, turnIdx: input.turnIdx }], kernel: null, lastTurnIdx: input.turnIdx, depth: parent.depth + 1, slot };
     try {
       const out = await this.loop(child, input, path, toolIds, children);
       const result = clipChars([out.finalText, out.workLog ? `Work:\n${out.workLog}` : ""].filter(Boolean).join("\n\n"), 8000);
@@ -302,14 +370,15 @@ export class RlmEngine {
       return `sub-agent failed: ${msg}`;
     } finally {
       await child.kernel?.shutdown().catch(() => undefined);
-      release();
+      slot.release();
     }
   }
 
   private async loop(session: Session, turnInput: RlmTurnInput, agentPath: string[], toolIds: Set<string>, children: Semaphore): Promise<RlmTurnOutput> {
     const model = await this.deps.agentModel();
     let input = turnInput;
-    const fullSys = this.systemPrompt(toolIds, session.depth, input.rlm);
+    const spawnOk = this.spawnOffered(session.depth, input);
+    const fullSys = this.systemPrompt(toolIds, session.depth, input.rlm, false, spawnOk);
     let compactSys: string | null = null;
     const resume = this.deps.prompts.get("rlm/compact_resume.md");
     const isRoot = agentPath.length === 0;
@@ -327,6 +396,10 @@ export class RlmEngine {
     const ran = new Map<string, { times: number; out: string }>();
     let edited = false;
     let reviewed = false;
+    let bareCallNudges = 0;
+    let calledPlanAsk = false;
+    let calledPlanWrite = false;
+    let planWriteNudged = false;
     const editedPages = new Set<string>();
     const editedFiles = new Set<string>();
 
@@ -341,7 +414,7 @@ export class RlmEngine {
       }
       input = limits === turnInput.limits ? turnInput : { ...turnInput, limits };
       if (isRoot && input.taskBlock) blocks.task = await input.taskBlock().catch(() => blocks.task ?? "");
-      const sys = estimateTokens(fullSys) > limits.contextLength * input.rlm.toolDocsMaxShare ? (compactSys ??= this.systemPrompt(toolIds, session.depth, input.rlm, true)) : fullSys;
+      const sys = estimateTokens(fullSys) > limits.contextLength * input.rlm.toolDocsMaxShare ? (compactSys ??= this.systemPrompt(toolIds, session.depth, input.rlm, true, spawnOk)) : fullSys;
       let messages = buildMessages(sys, resume, blocks, session.entries);
       messages = await this.fitBudget(session, input, sys, resume, blocks, messages, isRoot);
       const estimated = estimate(messages);
@@ -354,6 +427,7 @@ export class RlmEngine {
       }
 
       let raw = "";
+      let thinkingTail = "";
       const filter = new CellFenceFilter();
       const guard = new ReplyGuard({
         thinkingMaxChars: charsForTokens(Math.max(256, Math.min(input.rlm.thinkingMaxTokens, Math.floor(maxTokens * input.rlm.thinkingMaxShare)))),
@@ -390,6 +464,7 @@ export class RlmEngine {
         for await (const c of model.stream({ messages, maxTokens, signal: stopper.signal, temperature, enableThinking })) {
           if (c.type === "thinking") {
             outChars += c.text.length;
+            thinkingTail = (thinkingTail + c.text).slice(-2400);
             phase = "thinking";
             if (isRoot) input.emit({ type: "thinking_delta", text: c.text });
             progress();
@@ -454,10 +529,13 @@ export class RlmEngine {
           return { finalText: lastText ? `${lastText}\n\n(${advice})` : advice, workLog: workLog.join("\n"), steps: step + 1, usage };
         }
         if (isRoot) input.emit({ type: "status", text: cutBy === "repeating" ? "The model started repeating itself; asking it to take a different step" : `The model reasoned for ~${tokens} tokens without acting; asking it to act` });
-        // Its partial reply never ran; the note alone tells it what happened.
+        // Keep the tail of the cut reasoning so the model continues from where it stopped instead of restarting.
+        const cleanTail = thinkingTail.replace(/<\/?think>/g, "").trim();
+        const tailClip = cleanTail.length > 1000 ? cleanTail.slice(-1000).replace(/^[^\n]*\n/, "").trim() : cleanTail;
+        const excerpt = cutBy === "thinking_budget" && tailClip ? `\n\nWhere your reasoning stopped (continue from here, do not repeat it):\n${tailClip}` : "";
         session.entries.push({
           kind: "note",
-          text: render(this.deps.prompts.get(cutBy === "repeating" ? "rlm/cut_repeating.md" : "rlm/cut_thinking.md"), { tokens: String(tokens) }).trim(),
+          text: render(this.deps.prompts.get(cutBy === "repeating" ? "rlm/cut_repeating.md" : "rlm/cut_thinking.md"), { tokens: String(tokens), excerpt }).trim(),
           turnIdx: input.turnIdx,
         });
         calmNext = cutBy;
@@ -490,6 +568,27 @@ export class RlmEngine {
           session.entries.push(cutNote);
           continue;
         }
+        const bareTool = bareCallNudges < 2 && step + 1 < input.rlm.maxSteps ? findUnfencedToolCall(prose, toolIds, spawnOk) : null;
+        if (bareTool) {
+          bareCallNudges++;
+          if (isRoot) input.emit({ type: "status", text: `\`${bareTool}\` was written outside a repl block; asking the model to execute it` });
+          session.entries.push({
+            kind: "note",
+            text: `Your last message wrote \`${bareTool}(...)\` outside a \`\`\`repl block, so it did NOT execute. To run a tool, wrap the Python call in a \`\`\`repl fenced block:\n\n\`\`\`repl\n${bareTool}(...)\n\`\`\`\n\nExecute it now inside a \`\`\`repl block (or reply with plain text if you only meant to answer the user).`,
+            turnIdx: input.turnIdx,
+          });
+          continue;
+        }
+        if (isRoot && toolIds.has("plan.write") && calledPlanAsk && !calledPlanWrite && !planWriteNudged && step + 1 < input.rlm.maxSteps) {
+          planWriteNudged = true;
+          input.emit({ type: "status", text: "Waiting for the model to write the plan file" });
+          session.entries.push({
+            kind: "note",
+            text: "The user answered your questions, but you have not saved the plan file yet. Call `plan.write(...)` and `plan.ready()` inside a ```repl block now.",
+            turnIdx: input.turnIdx,
+          });
+          continue;
+        }
         if (isRoot && edited && !reviewed && input.rlm.selfReview && step + 1 < input.rlm.maxSteps) {
           reviewed = true;
           input.emit({ type: "status", text: "Checking the work against the request" });
@@ -510,6 +609,8 @@ export class RlmEngine {
         return { finalText: prose || lastText, workLog: workLog.join("\n"), steps: step + 1, usage };
       }
       if (cells.some((c) => /\bfs\.(write_file|edit_file)\s*\(/.test(c))) edited = true;
+      if (cells.some((c) => /\bplan\.ask\s*\(/.test(c))) calledPlanAsk = true;
+      if (cells.some((c) => /\bplan\.write\s*\(/.test(c))) calledPlanWrite = true;
       for (const c of cells) {
         for (const m of c.matchAll(/\bfs\.(?:write_file|edit_file)\s*\(\s*(?:path\s*=\s*)?["']([^"']+)["']/g)) {
           editedFiles.add(m[1]!);

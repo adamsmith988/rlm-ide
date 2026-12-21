@@ -111,7 +111,7 @@
   --terminal-line-height: 1.4;
   --titlebar-h: 38px;
   --statusbar-h: 26px;
-  --activity-w: 44px;
+  --activity-w: 52px;
   /* Control scale (DESIGN_SYSTEM §5.6) — Toggle / dense chrome */
   --ctl-20: 20px;
   --ctl-24: 24px;
@@ -799,14 +799,15 @@ button {
   transform: rotate(-90deg);
 }
 .settings-select__menu {
-  /* Absolute fallback anchors under the trigger if fixed coords are not ready yet. */
+  /* Absolute fallback anchors under the trigger if fixed coords are not ready yet.
+   * Do not use min-width/width: 100% here: with position:fixed (inline) those
+   * percentages resolve against the viewport and blow the panel to full window width. */
   position: absolute;
   top: calc(100% + 4px);
   left: 0;
   z-index: var(--z-dropdown);
   box-sizing: border-box;
-  min-width: 100%;
-  width: 100%;
+  width: max-content;
   max-width: min(420px, calc(100vw - 24px));
   max-height: min(280px, 50vh);
   overflow-x: hidden;
@@ -891,6 +892,8 @@ button {
   font-size: 12px;
   line-height: 1.35;
   color: var(--text-faint);
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 .settings-select__hint--warn {
   color: var(--warn);
@@ -1026,14 +1029,21 @@ button {
   justify-content: flex-end;
 }
 
-/* Activity bar — compact icons + edge rail (not filled accent tiles) */
+/* Activity bar — 40×40 hit targets. flex-shrink and line-height stay locked so glyphs cannot collapse onto each other. */
+.activity-bar {
+  gap: 8px;
+}
 .activity-btn {
   position: relative;
   display: flex;
+  flex-shrink: 0;
   align-items: center;
   justify-content: center;
-  width: 32px;
-  height: 32px;
+  width: 40px;
+  height: 40px;
+  min-width: 40px;
+  min-height: 40px;
+  line-height: 0;
   border: none;
   border-radius: var(--r-sm);
   background: transparent;
@@ -1786,6 +1796,9 @@ input:focus-visible {
   margin: 0;
   border: none;
   border-radius: 0;
+  background: transparent;
+  padding: 10px 12px;
+  box-shadow: none;
 }
 .md-code-head {
   display: flex;

@@ -449,7 +449,17 @@ function ConnectionsCard({ state }: { state: TeamStateView }) {
                 className="iconbtn"
                 title="Leave this hub on this machine"
                 onClick={() => {
-                  if (confirm(`Forget ${c.hubName} on this machine? Your account on the hub stays.`)) void run(async () => useTeam.setState({ state: await call<TeamStateView>("team:disconnect", { connId: c.id }) }));
+                  void useApp
+                    .getState()
+                    .askConfirm({
+                      title: `Forget ${c.hubName}?`,
+                      body: "Disconnect from this hub on this machine. Your account on the hub stays.",
+                      confirm: "Disconnect",
+                      danger: true,
+                    })
+                    .then((ok) => {
+                      if (ok) void run(async () => useTeam.setState({ state: await call<TeamStateView>("team:disconnect", { connId: c.id }) }));
+                    });
                 }}
               >
                 <ITrash size={13} />
@@ -699,7 +709,18 @@ function GroupPage({ connId, slug }: { connId: string; slug: string }) {
                       <option key={r}>{r}</option>
                     ))}
                   </select>
-                  <button className="iconbtn" title="Remove from group" onClick={() => confirm(`Remove ${m.name} from ${g.name}?`) && void run(() => hub(connId, "DELETE", `/api/groups/${slug}/members/${m.id}`).then(load))}>
+                  <button
+                    className="iconbtn"
+                    title="Remove from group"
+                    onClick={() => {
+                      void useApp
+                        .getState()
+                        .askConfirm({ title: `Remove ${m.name} from ${g.name}?`, confirm: "Remove", danger: true })
+                        .then((ok) => {
+                          if (ok) void run(() => hub(connId, "DELETE", `/api/groups/${slug}/members/${m.id}`).then(load));
+                        });
+                    }}
+                  >
                     <ITrash size={13} />
                   </button>
                 </>

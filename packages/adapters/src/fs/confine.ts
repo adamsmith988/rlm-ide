@@ -1,5 +1,6 @@
 import { promises as fs, realpathSync } from "node:fs";
 import path from "node:path";
+import { PLAN_DIR } from "@rlm/contracts";
 
 export class PathEscapeError extends Error {}
 
@@ -32,6 +33,17 @@ export function resolveInside(root: string, p: string): string {
 
 export function relPath(root: string, abs: string): string {
   return path.relative(realpathSync(root), abs).split(path.sep).join("/") || ".";
+}
+
+/** Workspace-relative path after `..` and symlink resolution. */
+export function resolvedRel(root: string, rel: string): string {
+  return relPath(root, resolveInside(root, rel));
+}
+
+/** True when the resolved path is `.RLMcode/plans` or a file inside it. */
+export function isUnderPlanDir(rel: string): boolean {
+  const norm = rel.replace(/\\/g, "/").replace(/^\.?\//, "");
+  return norm === PLAN_DIR || norm.startsWith(`${PLAN_DIR}/`);
 }
 
 export async function* walk(root: string, dir: string, limit: { n: number }): AsyncGenerator<string> {

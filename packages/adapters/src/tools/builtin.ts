@@ -4,6 +4,7 @@ import type { ToolContext, ToolImpl, ToolRegistryPort, ToolDescriptor } from "@r
 import { globToRegExp, isProbablyBinary, relPath, resolveInside, walk } from "../fs/confine";
 import { ProcessManager } from "./shell";
 import { syntaxProblem } from "./syntax";
+import { createDebugTools, createPlanTools, type DebugHostServices, type PlanHostServices } from "./plan_tools";
 import { describeRanges, errorHint, errorLocations, isSmallFixByRewrite, rewriteStats } from "./rewrite_guard";
 
 /** Max chars a single read returns; the model is told to page with line ranges. */
@@ -32,6 +33,10 @@ export interface ToolHostServices {
     read: (name: string) => unknown;
     readFile: (name: string, path: string) => Promise<string>;
   };
+  /** Plan mode tools (plan.write, plan.ask, plan.ready). */
+  plan?: PlanHostServices;
+  /** Debug mode tools (debug.note, debug.wait_repro). */
+  debug?: DebugHostServices;
   /** Snapshot existing content before an agent write (local history). */
   beforeFileWrite?: (relPath: string, content: string) => Promise<void>;
 }
@@ -538,6 +543,8 @@ export function createBuiltinTools(svc: ToolHostServices): ToolImpl[] {
     ...(svc.browser ? browserTools(svc.browser) : []),
     ...(svc.mcp ? mcpTools(svc.mcp) : []),
     ...(svc.skills ? skillTools(svc.skills) : []),
+    ...(svc.plan ? createPlanTools(svc.plan) : []),
+    ...(svc.debug ? createDebugTools(svc.debug) : []),
   ];
 }
 

@@ -99,14 +99,38 @@ export function mergeSkills(user: LoadedSkill[], project: LoadedSkill[]): Loaded
   return [...byName.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 
-export function catalogBlock(skills: LoadedSkill[]): string {
-  if (!skills.length) return "";
+/** Catalog plus the bodies of skills the user attached to this turn. `shell` is false in Ask, Plan and the Multitask coordinator. */
+export function skillTurnBlock(skills: LoadedSkill[], opts: { shell: boolean; names?: readonly string[] }): string {
+  const names = opts.names ?? [];
+  const seen = new Set<string>();
+  const loaded: string[] = [];
+  for (const raw of names) {
+    const name = raw.replace(/^\//, "").trim();
+    if (!name || seen.has(name)) continue;
+    seen.add(name);
+    const skill = skills.find((s) => s.name === name);
+    if (!skill) continue;
+    loaded.push(
+      [
+        `### /${skill.name} (loaded for this turn)`,
+        skill.description,
+        skill.body,
+        `Follow every step above. Load extra files with skills.read_file(name="${skill.name}", path=...).`,
+      ]
+        .filter(Boolean)
+        .join("\n"),
+    );
+  }
   const lines = skills.map((s) => `- /${s.name} (${s.source})${s.description ? ` — ${s.description}` : ""}${s.files.length ? `; extra files: ${s.files.join(", ")}` : ""}`);
-  return [
-    "When a request matches a skill, call skills.read(name=\"...\") and follow every step. Load extra files with skills.read_file(name=..., path=...). Run scripts the skill names with shell.run from the project root. Do not skip steps or invent a shorter procedure.",
-    "",
-    ...lines,
-  ].join("\n");
+  const lead = opts.shell
+    ? 'When a request matches a skill that is not already loaded above, call skills.read(name="...") and follow every step. Load extra files with skills.read_file(name=..., path=...). Run scripts the skill names with shell.run from the project root. Do not skip steps or invent a shorter procedure.'
+    : 'When a request matches a skill that is not already loaded above, call skills.read(name="...") and follow every step. Load extra files with skills.read_file(name=..., path=...). This mode cannot run commands, so do not call shell.run. Do not skip steps or invent a shorter procedure.';
+  if (!loaded.length && !lines.length) return "";
+  return [...loaded, lead, ...(lines.length ? ["", ...lines] : [])].join("\n");
+}
+
+export function catalogBlock(skills: LoadedSkill[], opts?: { shell?: boolean }): string {
+  return skillTurnBlock(skills, { shell: opts?.shell !== false });
 }
 
 export async function readSkillFile(skill: LoadedSkill, rel: string): Promise<string> {

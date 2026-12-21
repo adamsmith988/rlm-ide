@@ -62,7 +62,11 @@ export function SearchPanel() {
 
   const applyEdits = async (edits: Array<{ path: string; line: number; from: string; to: string }>, label: string) => {
     if (!edits.length) return;
-    if (!confirm(`${label} ${edits.length} occurrence${edits.length === 1 ? "" : "s"}?`)) return;
+    const ok = await useApp.getState().askConfirm({
+      title: `${label} ${edits.length} occurrence${edits.length === 1 ? "" : "s"}?`,
+      confirm: "Replace",
+    });
+    if (!ok) return;
     setReplacing(true);
     try {
       const n = await call<number>("fs:replaceInFiles", { edits });

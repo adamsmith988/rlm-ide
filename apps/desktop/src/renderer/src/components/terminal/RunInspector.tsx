@@ -1,9 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
-import type { Block } from "../../chat/model";
+import type { Block, UiMessage } from "../../chat/model";
 import { useApp } from "../../store";
 import { ICopy, ISearch, ITrash } from "../../ui/icons";
+import { MODES } from "../agent/Composer";
 import { filterAgentLogBlocks, parseAgentLog } from "./agentLogBlocks";
 import { buildRunForest, filterRunTurns, findRunNode, type RunFilter, type RunNode, type RunNodeStatus } from "./runTree";
+
+const EMPTY_MESSAGES: UiMessage[] = [];
 
 type Mode = "timeline" | "detail" | "code";
 
@@ -23,6 +26,11 @@ function jumpToChat(node: RunNode) {
   window.dispatchEvent(new CustomEvent("rlm-jump-block", { detail }));
 }
 
+function modeInfoOf(node: RunNode) {
+  if (!node.mode) return null;
+  return MODES.find((m) => m.id === node.mode) ?? MODES[0]!;
+}
+
 function NodeRow({
   node,
   depth,
@@ -34,17 +42,26 @@ function NodeRow({
   selected: string | null;
   onSelect: (id: string) => void;
 }) {
+  const m = node.kind === "user" ? modeInfoOf(node) : null;
+  const color = node.planBuild ? "#d9a441" : m?.color;
   return (
     <>
       <button
         type="button"
         className={`run-tree__row${selected === node.id ? " run-tree__row--on" : ""}`}
-        style={{ paddingLeft: 8 + depth * 12 }}
+        style={{ paddingLeft: 8 + depth * 12, borderLeft: color ? `2px solid ${color}` : undefined }}
+        data-mode={node.mode}
         onClick={() => onSelect(node.id)}
       >
-        <span className="run-tree__dot" style={{ background: statusDot(node.status) }} />
-        <span className="run-tree__kind">{node.kind === "user" ? "user" : node.kind === "root" ? "agent" : node.kind === "subagent" ? "sub" : node.kind}</span>
-        <span className="run-tree__label truncate">{node.label}</span>
+        <span className="run-tree__dot" style={{ background: node.kind === "user" && color ? color : statusDot(node.status) }} />
+        {node.kind === "user" && m ? (
+          <span className="run-tree__kind font-semibold" style={{ color }} data-testid="run-node-mode">
+            {node.planBuild ? "build" : m.label.toLowerCase()}
+          </span>
+        ) : (
+          <span className="run-tree__kind">{node.kind === "user" ? "user" : node.kind === "root" ? "agent" : node.kind === "subagent" ? "sub" : node.kind}</span>
+        )}
+        <span className="run-tree__label truncate" dir="auto">{node.label}</span>
       </button>
       {node.children.map((c) => (
         <NodeRow key={c.id} node={c} depth={depth + 1} selected={selected} onSelect={onSelect} />
@@ -56,17 +73,36 @@ function NodeRow({
 function DetailView({ node }: { node: RunNode | null }) {
   if (!node) return <div className="px-3 py-2 text-[12px] text-faint">Select a node in the timeline.</div>;
   const b = node.block;
+  const m = modeInfoOf(node);
+  const color = node.planBuild ? "#d9a441" : m?.color;
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-auto px-3 py-2 text-[12px]">
       <div className="mb-2 flex flex-wrap items-center gap-2">
         <span className="smallcaps">{node.kind}</span>
+        {m && (
+          <span
+            className="rounded-full border px-2 py-[1px] text-[10px] font-semibold uppercase tracking-[0.06em]"
+            style={{ borderColor: color, color }}
+            data-testid="run-detail-mode"
+          >
+            {node.planBuild ? "Build" : m.label}
+          </span>
+        )}
         <span className="run-tree__dot" style={{ background: statusDot(node.status) }} />
         <span className="text-dim">{node.status}</span>
         <button type="button" className="btn btn-sm ml-auto" onClick={() => jumpToChat(node)}>
           Jump to chat
         </button>
       </div>
-      {node.kind === "user" && <pre className="selectable whitespace-pre-wrap text-dim">{node.userText}</pre>}
+      {node.kind === "user" && (
+        <pre
+          className="selectable whitespace-pre-wrap rounded border border-line bg-surface-2 px-3 py-2 text-dim"
+          style={color ? { borderLeft: `3px solid ${color}` } : undefined}
+          dir="auto"
+        >
+          {node.userText}
+        </pre>
+      )}
       {node.kind === "root" && <div className="text-dim">Root agent for this turn. Expand children for code, tools, and sub-agents.</div>}
       {b?.kind === "subagent" && (
         <>
@@ -187,7 +223,7 @@ function CodeLogView() {
 
 export function RunInspector() {
   const chatId = useApp((s) => s.chatId);
-  const messages = useApp((s) => (chatId ? s.messages[chatId] : undefined) ?? []);
+  const messages = useApp((s) => (chatId ? (s.messages[chatId] ?? EMPTY_MESSAGES) : EMPTY_MESSAGES));
   const [mode, setMode] = useState<Mode>("timeline");
   const [filter, setFilter] = useState<RunFilter>("all");
   const [selected, setSelected] = useState<string | null>(null);

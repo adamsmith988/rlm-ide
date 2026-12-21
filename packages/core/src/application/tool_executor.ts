@@ -3,6 +3,7 @@ import { callKey, ToolArgError, validateArgs, type ToolDescriptor } from "../dom
 import type { ChatModelPort, PromptsPort, ToolContext, ToolRegistryPort } from "../ports";
 import { render } from "../ports";
 import { newId } from "./memory_service";
+import { modeRefusal, type AgentMode } from "../domain/modes";
 
 export interface ToolResult {
   ok: boolean;
@@ -22,6 +23,8 @@ export interface TurnToolScope {
   chatId: string;
   /** Host-side allow list. A call outside it is refused regardless of what the kernel asks. */
   toolIds: ReadonlySet<string>;
+  /** Mode of the agent making the call; shapes the refusal message. */
+  mode?: AgentMode;
   ctx: ToolContext;
   /** Conversation text for the optional action check. */
   conversation: () => string;
@@ -46,6 +49,8 @@ export class ToolExecutor {
       persistWorkspaceAllow: (toolId: string) => void;
       prompts: PromptsPort;
       checker: () => Promise<ChatModelPort>;
+      /** Refuses a call before it runs (plan-run file leases). Null lets it through. */
+      writeGuard?: (toolId: string, args: Record<string, unknown>, scope: TurnToolScope) => Promise<string | null>;
     },
   ) {}
 
@@ -61,7 +66,7 @@ export class ToolExecutor {
     const started = Date.now();
     const fail = (error: string): ToolResult => ({ ok: false, result: null, error, durationMs: Date.now() - started });
 
-    if (!scope.toolIds.has(toolId)) return fail(`tool '${toolId}' is not available in this session`);
+    if (!scope.toolIds.has(toolId)) return fail(modeRefusal(scope.mode ?? "agent", toolId));
     const impl = this.deps.registry.get(toolId);
     if (!impl) return fail(`unknown tool '${toolId}'`);
 
@@ -76,6 +81,10 @@ export class ToolExecutor {
     scope.onCall?.(call);
 
     const run = async (): Promise<ToolResult> => {
+      if (this.deps.writeGuard) {
+        const refusal = await this.deps.writeGuard(toolId, args, scope).catch((e: unknown) => `write check failed: ${String(e)}`);
+        if (refusal) return { ...fail(refusal), durationMs: Date.now() - started };
+      }
       if (impl.precheck) {
         const refusal = await impl.precheck(args, scope.ctx).catch(() => null);
         if (refusal) return { ...fail(refusal), durationMs: Date.now() - started };

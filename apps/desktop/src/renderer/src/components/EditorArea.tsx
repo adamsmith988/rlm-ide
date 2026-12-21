@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef } from "react";
 import { call, errText } from "../api";
-import { resolvedTheme } from "@rlm/contracts";
+import { isPlanPath, resolvedTheme } from "@rlm/contracts";
+import { PlanEditor } from "./PlanEditor";
 import { codeFontCss, systemPrefersDark } from "../appearance";
 import { languageFor, monaco } from "../monaco";
 import { pendingLine, useApp, type EditorGroup, type Tab } from "../store";
@@ -105,8 +106,11 @@ function EditorPane({ group }: { group: EditorGroup }) {
                   className="flex h-4 w-4 items-center justify-center rounded"
                   onClick={(e) => {
                     e.stopPropagation();
-                    if (dirty && !confirm(`Discard unsaved changes to ${t.title}?`)) return;
-                    closeTab(t.id);
+                    if (!dirty) return closeTab(t.id);
+                    void useApp
+                      .getState()
+                      .askConfirm({ title: "Discard unsaved changes?", body: `Unsaved changes to ${t.title} will be lost.`, confirm: "Discard", danger: true })
+                      .then((ok) => ok && closeTab(t.id));
                   }}
                 >
                   {dirty ? <span className="h-2 w-2 rounded-full bg-ink group-hover:hidden" /> : null}
@@ -138,7 +142,7 @@ function EditorPane({ group }: { group: EditorGroup }) {
       <Breadcrumbs tab={tab} />
       <div className="relative min-h-0 flex-1">
         {!tab && <EmptyEditor />}
-        {tab?.kind === "file" && (tab.binary ? <div className="p-6 text-dim">Binary file — not shown.</div> : <CodeEditor tab={tab} />)}
+        {tab?.kind === "file" && (tab.binary ? <div className="p-6 text-dim">Binary file — not shown.</div> : isPlanPath(tab.path) ? <PlanEditor tab={tab} /> : <CodeEditor tab={tab} />)}
         {tab?.kind === "diff" && <DiffView tab={tab} />}
       </div>
     </div>

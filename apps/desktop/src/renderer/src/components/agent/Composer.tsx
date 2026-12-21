@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import { agentPickerModels } from "@rlm/contracts";
+import { agentPickerModels, type AgentMode } from "@rlm/contracts";
 import { call, reportFailure } from "../../api";
 import { selectAgentModel } from "../../models";
 import { useApp } from "../../store";
-import { IAsk, IBug, IChevron, IClose, ICube, INodes, IPaperclip, IPick, IPlan, IPlug, IPlus, ISend, IStop } from "../../ui/icons";
+import { IAsk, IBug, IChevron, IClose, ICube, INodes, IPaperclip, IPick, IPlan, IPlug, IPlus, ISend, ISpark, IStop } from "../../ui/icons";
 
 let fileCache: { at: number; files: string[] } | null = null;
 async function listFiles(): Promise<string[]> {
@@ -16,18 +16,20 @@ async function listFiles(): Promise<string[]> {
   return files;
 }
 
-type ModeId = "plan" | "debug" | "multitask" | "ask";
+type ModeId = AgentMode;
 type Pane = "main" | "model" | "mcp" | "skills";
 type SkillRow = { name: string; description: string; source: "user" | "project"; files: string[] };
 
 const skillPreface = (name: string) =>
-  `**Skill: ${name}.** Follow the ${name} skill completely. Call skills.read(name="${name}") and follow every step, including extra files via skills.read_file.`;
+  `**Skill: ${name}.** Follow the ${name} skill completely. Its instructions are already loaded. Load extra files with skills.read_file(name="${name}", path=...).`;
 
-const MODES: Array<{ id: ModeId; label: string; hint: string; preface: string; color: string; Icon: typeof IPlan }> = [
-  { id: "plan", label: "Plan", hint: "Generate an implementation plan", preface: "**Mode: Plan.** Generate an implementation plan. Do not edit files or apply changes.", color: "#d9a441", Icon: IPlan },
-  { id: "debug", label: "Debug", hint: "Pinpoint the root cause of an issue", preface: "**Mode: Debug.** Find the root cause before changing code, then fix it.", color: "#d46a6a", Icon: IBug },
-  { id: "multitask", label: "Multitask", hint: "Orchestrate multiple subagents in parallel", preface: "**Mode: Multitask.** Split the independent parts across sub-agents with spawn_agents and run them in parallel.", color: "#8b7cf7", Icon: INodes },
-  { id: "ask", label: "Ask", hint: "Answer questions without making edits", preface: "**Mode: Ask.** Answer the question. Do not edit files or run commands that change the project.", color: "#6faf7a", Icon: IAsk },
+/** The mode is sent with the message; the host narrows the agent's tools and instructions to it. */
+export const MODES: Array<{ id: ModeId; label: string; hint: string; color: string; Icon: typeof IPlan }> = [
+  { id: "agent", label: "Agent", hint: "Do the work: edit files and run commands", color: "#b0b4b8", Icon: ISpark },
+  { id: "plan", label: "Plan", hint: "Research, ask questions, write an editable plan file", color: "#d9a441", Icon: IPlan },
+  { id: "debug", label: "Debug", hint: "Hypotheses, instrumentation, reproduce, fix", color: "#d46a6a", Icon: IBug },
+  { id: "multitask", label: "Multitask", hint: "Delegate independent parts to parallel sub-agents", color: "#8b7cf7", Icon: INodes },
+  { id: "ask", label: "Ask", hint: "Read-only answers; nothing is changed", color: "#6faf7a", Icon: IAsk },
 ];
 
 type Row =
@@ -37,6 +39,9 @@ let attachSeq = 0;
 
 export function Composer({ running, disabledReason }: { running: boolean; disabledReason: string | null }) {
   const { sendMessage, stopTurn, tabs, activeTab, selection, attachments, detach, attach, settings, chats, selectChat, set } = useApp();
+  const mode = useApp((s) => s.composerMode);
+  const setComposerMode = useApp((s) => s.setComposerMode);
+  const setMode = (m: ModeId) => setComposerMode(m);
   const hasMessages = useApp((s) => (s.chatId ? (s.messages[s.chatId]?.length ?? 0) > 0 : false));
   const [text, setText] = useState("");
   const [mention, setMention] = useState<{ q: string; start: number } | null>(null);
@@ -44,7 +49,6 @@ export function Composer({ running, disabledReason }: { running: boolean; disabl
   const [plus, setPlus] = useState(false);
   const [pane, setPane] = useState<Pane>("main");
   const [plusQuery, setPlusQuery] = useState("");
-  const [mode, setMode] = useState<ModeId | null>(null);
   const [files, setFiles] = useState<string[]>([]);
   const [skillCatalog, setSkillCatalog] = useState<SkillRow[]>([]);
   const [skill, setSkill] = useState<string | null>(null);
@@ -66,7 +70,7 @@ export function Composer({ running, disabledReason }: { running: boolean; disabl
   useEffect(() => {
     if (!menuOpen) return;
     void call<SkillRow[]>("skills:list", {})
-      .then(setSkillCatalog)
+      .then((rows) => setSkillCatalog(rows ?? []))
       .catch((e) => {
         reportFailure("skills list", e, { toast: false });
         setSkillCatalog([]);
@@ -288,20 +292,17 @@ export function Composer({ running, disabledReason }: { running: boolean; disabl
     const t = text.trim();
     if ((!t && !attachments.length) || running || disabledReason) return;
     const mentions = [...t.matchAll(/(?:^|\s)@([\w./-]+)/g)].map((m) => m[1]!);
-    const modeLine = mode ? MODES.find((m) => m.id === mode)?.preface : "";
-    const skillLine = skill ? skillPreface(skill) : "";
-    const preface = [skillLine, modeLine].filter(Boolean).join("\n\n");
-    const payload = preface ? `${preface}\n\n${t}` : t;
+    const payload = skill ? `${skillPreface(skill)}\n\n${t}` : t;
     setText("");
     setMention(null);
     closeMenu();
-    void sendMessage(payload, mentions).then((ok) => {
+    void sendMessage(payload, mentions, mode, skill ? [skill] : undefined).then((ok) => {
       if (!ok) setText((cur) => cur || t);
     });
   };
 
   const tab = tabs.find((t) => t.id === activeTab);
-  const activeMode = MODES.find((m) => m.id === mode);
+  const activeMode = mode === "agent" ? undefined : MODES.find((m) => m.id === mode);
   return (
     <div className="relative">
       {menuOpen && (
@@ -448,7 +449,7 @@ export function Composer({ running, disabledReason }: { running: boolean; disabl
             <IPlus size={16} style={{ transform: plus ? "rotate(45deg)" : undefined }} />
           </button>
           {activeMode && (
-            <button className="flex items-center gap-1 rounded-full border border-line px-2 py-[2px] text-[11px]" title="Clear mode" onClick={() => setMode(null)}>
+            <button className="flex items-center gap-1 rounded-full border border-line px-2 py-[2px] text-[11px]" title="Back to Agent mode" data-testid="mode-chip" onClick={() => setMode("agent")}>
               <activeMode.Icon size={12} style={{ color: activeMode.color }} />
               {activeMode.label}
               <IClose size={10} />

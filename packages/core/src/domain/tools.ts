@@ -24,6 +24,8 @@ export interface ToolDescriptor {
   editsFiles?: boolean;
   /** Identical back-to-back calls are intentional (clicks, key presses) and must not be deduplicated. */
   repeatable?: boolean;
+  /** The call blocks until the user answers (a question card, a pause for reproduction), so the cell time limit does not run meanwhile. */
+  waitsForUser?: boolean;
 }
 
 export class ToolArgError extends Error {}

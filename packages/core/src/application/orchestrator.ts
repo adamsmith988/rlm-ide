@@ -1,4 +1,7 @@
-import type { Settings, TurnEvent, TurnEventBody, ChatSummary, StoredMessage } from "@rlm/contracts";
+import { parsePlan, planBuildIntent, planFingerprint, planTitle, type Settings, type TurnEvent, type TurnEventBody, type ChatSummary, type StoredMessage, type AgentMode } from "@rlm/contracts";
+import { parseMode, resolveToolPolicy } from "../domain/modes";
+import type { PlanRun, PlanRunStatus, PlanStorePort, PlanTodoChange } from "../domain/plan_runs";
+import { planWriteGuard } from "./plan_write_guard";
 import { latestCheckpoint, verbatimTurns, type StoredTurn } from "../domain/conversation";
 import { clipChars } from "../domain/tokens";
 import { narrowLimits } from "../domain/budget";
@@ -57,8 +60,18 @@ export interface OrchestratorDeps {
   readMention: (path: string) => Promise<string>;
   /** Per-chat task boards and wake-ups; without it the agent has no board and cannot schedule itself. */
   boards?: TaskBoards;
-  /** Catalog of enabled skills for the system prompt. */
-  skillsBlock?: () => string;
+  /** Catalog of enabled skills, plus the bodies of skills the user attached to this turn. */
+  skillsBlock?: (opts: { shell: boolean; names: string[] }) => string;
+  /** The plan file each chat works on (Plan mode revises it; Build implements it). */
+  plans?: ChatPlanPort;
+  /** Database side of plans: runs, todo state and file leases for Build. Without it Build is a plain Agent turn. */
+  planRuns?: PlanStorePort;
+  /** Writes todo states into the plan file header (one writer per file, atomic). */
+  planFiles?: { setStatuses(root: string, path: string, todos: Array<{ id: string; status: string }>): Promise<void> };
+}
+
+export interface ChatPlanPort {
+  get(chatId: string): Promise<{ path: string; ready: boolean } | null>;
 }
 
 /** Application facade: every use case the driving adapters (IPC, tests, evals) call. */
@@ -82,7 +95,9 @@ export class Orchestrator {
       },
       prompts: d.prompts,
       checker: summarizer,
+      writeGuard: d.planRuns ? planWriteGuard(d.planRuns) : undefined,
     });
+    d.planRuns?.onChange((c) => this.planChanged(c));
     this.memory = new MemoryService({
       store: d.memoryStore,
       embedder: () => d.router.embedder(),
@@ -142,8 +157,17 @@ export class Orchestrator {
 
   async deleteChat(chatId: string): Promise<void> {
     await this.requireChat(chatId);
+    const active = this.runner.activeTurn(chatId);
+    if (active) this.runner.stop(active);
+    const pending = this.runningTurns.get(chatId);
+    if (pending) await Promise.race([pending.catch(() => undefined), new Promise<void>((r) => setTimeout(r, 3000))]);
     this.disarm(chatId);
     await this.d.boards?.drop(chatId);
+    if (this.d.planRuns) {
+      const run = await this.d.planRuns.activeRun(chatId);
+      if (run) await this.d.planRuns.finishRun(run.id, "cancelled");
+      await this.d.planRuns.dropChatPlan(chatId);
+    }
     await this.engine.dropChat(chatId);
     await this.d.memoryStore.deleteAll({ user_id: this.d.settings.get().userId, memory_type: "short_term", session_id: chatId });
     await this.d.conversations.deleteChat(chatId);
@@ -154,7 +178,7 @@ export class Orchestrator {
     const turns = await this.d.conversations.getTurns(chatId);
     const out: StoredMessage[] = [];
     for (const t of turns) {
-      out.push({ id: `${t.id}:u`, chatId, turnId: t.id, role: "user", text: t.userText, createdAt: t.createdAt, status: "done", origin: t.meta.origin ?? "user" });
+      out.push({ id: `${t.id}:u`, chatId, turnId: t.id, role: "user", text: t.userText, createdAt: t.createdAt, status: "done", origin: t.meta.origin ?? "user", mode: t.meta.mode, planBuild: t.meta.planBuild });
       // Finished turns: text only. Replaying stored tool/edit/cell events (often multi‑MB file
       // diffs) has OOMed the Electron renderer the moment the user clicks a chat.
       let events: TurnEvent[] = [];
@@ -162,7 +186,7 @@ export class Orchestrator {
         const raw = this.runner.bufferedEvents(t.id);
         events = raw.length > 200 ? raw.slice(-200) : raw;
       }
-      out.push({ id: `${t.id}:a`, chatId, turnId: t.id, role: "assistant", text: t.assistantText, createdAt: t.createdAt, status: t.status, events, feedback: t.meta.feedback ?? null });
+      out.push({ id: `${t.id}:a`, chatId, turnId: t.id, role: "assistant", text: t.assistantText, createdAt: t.createdAt, status: t.status, events, feedback: t.meta.feedback ?? null, mode: t.meta.mode });
     }
     return out;
   }
@@ -191,7 +215,7 @@ export class Orchestrator {
 
   // ---------- turns ----------
 
-  async send(args: { chatId: string; text: string; editorContext: EditorContextInput; toolGroups?: string[]; origin?: "user" | "wakeup" }): Promise<{ turnId: string }> {
+  async send(args: { chatId: string; text: string; editorContext: EditorContextInput; toolGroups?: string[]; origin?: "user" | "wakeup"; mode?: AgentMode; planBuild?: { path: string; name?: string }; skills?: string[] }): Promise<{ turnId: string }> {
     if (this.runner.isActive(args.chatId)) throw new Error("A turn is already running in this chat. Stop it first.");
     const chat = await this.d.conversations.getChat(args.chatId);
     if (!chat) throw new Error("This chat no longer exists.");
@@ -206,10 +230,15 @@ export class Orchestrator {
       assistantText: "",
       status: "running",
       createdAt: this.d.clock.now(),
-      meta: args.origin === "wakeup" ? { origin: "wakeup" } : {},
+      meta: { mode: parseMode(args.mode), ...(args.origin === "wakeup" ? { origin: "wakeup" as const } : {}), ...(args.planBuild ? { planBuild: args.planBuild } : {}) },
     });
     const { signal, emit } = this.runner.begin(args.chatId, turn.id);
-    void this.runTurn(turn, prior, args, signal, emit);
+    const runPromise = this.runTurn(turn, prior, args, signal, emit)
+      .catch((e) => this.d.log.error("turn crashed", e instanceof Error ? e.message : String(e)))
+      .finally(() => {
+        if (this.runningTurns.get(args.chatId) === runPromise) this.runningTurns.delete(args.chatId);
+      });
+    this.runningTurns.set(args.chatId, runPromise);
     if (prior.length === 0) void this.d.conversations.renameChat(args.chatId, clipChars(args.text.split("\n")[0] ?? "New chat", 60).replace(/\n\[truncated.*$/, "…"));
     return { turnId: turn.id };
   }
@@ -324,22 +353,26 @@ export class Orchestrator {
   private async runTurn(
     turn: StoredTurn,
     prior: StoredTurn[],
-    args: { chatId: string; text: string; editorContext: EditorContextInput; toolGroups?: string[]; origin?: "user" | "wakeup" },
+    args: { chatId: string; text: string; editorContext: EditorContextInput; toolGroups?: string[]; origin?: "user" | "wakeup"; mode?: AgentMode; planBuild?: { path: string; name?: string }; skills?: string[] },
     signal: AbortSignal,
     emit: (e: TurnEventBody) => void,
   ): Promise<void> {
     const s = this.d.settings.get();
     const modelId = this.d.router.modelIdFor("agent");
     const wakeup = args.origin === "wakeup";
-    const meta: StoredTurn["meta"] = { model: modelId, ...(wakeup ? { origin: "wakeup" as const } : {}) };
+    const mode = parseMode(args.mode);
+    const meta: StoredTurn["meta"] = { model: modelId, mode, ...(wakeup ? { origin: "wakeup" as const } : {}), ...(args.planBuild ? { planBuild: args.planBuild } : {}) };
     let partial = "";
     const capture = (e: TurnEventBody) => {
       if (e.type === "text_delta") partial += e.text;
+      // A sub-agent that ended hands back whatever it still holds (todo claims and file leases).
+      if (e.type === "subagent_done" && this.d.planRuns) void this.d.planRuns.releaseAgent(args.chatId, e.agentId).catch((err) => this.d.log.warn("release failed", String(err)));
       emit(e);
     };
+    let endState: Exclude<PlanRunStatus, "running"> = "done";
     this.executor.beginToolTurn(turn.id);
     try {
-      emit({ type: "turn_started", chatId: args.chatId, userText: args.text, model: modelId, origin: wakeup ? "wakeup" : "user" });
+      emit({ type: "turn_started", chatId: args.chatId, userText: args.text, model: modelId, origin: wakeup ? "wakeup" : "user", mode, ...(args.planBuild ? { planBuild: args.planBuild } : {}) });
       const root = this.d.workspace.root();
       if (!root) throw new Error("Open a folder first: the agent works inside a workspace.");
       const boards = this.d.boards;
@@ -373,10 +406,10 @@ export class Orchestrator {
       const editor = await this.editorBlock(args.editorContext);
 
       // 4. tool selection
-      const all = this.d.tools.list();
-      const groups = args.toolGroups && args.toolGroups.length ? new Set(args.toolGroups) : null;
-      const toolIds = new Set(all.filter((t) => !groups || groups.has(t.group)).map((t) => t.id));
-      const subagentToolIds = new Set(all.filter((t) => t.group !== "task").map((t) => t.id));
+      const run = mode === "agent" ? await this.d.planRuns?.activeRun(args.chatId).catch(() => null) : null;
+      const policy = resolveToolPolicy(mode, this.d.tools.list(), args.toolGroups, { planRun: !!run });
+      const { toolIds, subagentToolIds } = policy;
+      const modeText = await this.modeBlock(mode, args.chatId, run ?? null, args.planBuild);
 
       // 5. engine
       const conversationText = () => [...verbatim.map((t) => `User: ${t.userText}\nAssistant: ${t.assistantText}`), `User: ${args.text}`].join("\n\n");
@@ -392,8 +425,9 @@ export class Orchestrator {
           pinned,
           editor,
           clock: new Date(this.d.clock.now()).toString(),
+          mode: modeText,
           persona: s.persona,
-          skills: this.d.skillsBlock?.()
+          skills: this.d.skillsBlock?.({ shell: toolIds.has("shell.run"), names: (args.skills ?? []).slice(0, 8) })
             ?? s.skills
               .filter((sk) => sk.enabled && sk.body.trim())
               .map((sk) => `### /${sk.name}\n${sk.description}\n${sk.body}`)
@@ -404,6 +438,7 @@ export class Orchestrator {
         compact: s.compact,
         toolIds,
         subagentToolIds,
+        allowSpawn: policy.spawn,
         workspaceRoot: root,
         signal,
         emit: capture,
@@ -411,7 +446,8 @@ export class Orchestrator {
         toolScope: (agentPath) => ({
           turnId: turn.id,
           chatId: args.chatId,
-          ctx: { workspaceRoot: root, turnId: turn.id, chatId: args.chatId, signal },
+          mode: agentPath.length ? "agent" : mode,
+          ctx: { workspaceRoot: root, turnId: turn.id, chatId: args.chatId, agentId: agentPath[agentPath.length - 1] ?? "main", signal },
           conversation: conversationText,
           onCall: (call) => emit({ type: "tool_call", call, agentPath }),
           onResult: (callId, r) => emit({ type: "tool_result", callId, ok: r.ok, result: r.ok ? clipResult(r.result) : r.error, durationMs: r.durationMs, deduped: r.deduped }),
@@ -423,34 +459,122 @@ export class Orchestrator {
       });
 
       // 6. a planned job that ran out of steps carries on by itself instead of waiting for "continue"
-      if (boards && out.stoppedAtLimit && !signal.aborted) {
+      // Only an Agent turn continues by itself: a wake-up always starts in Agent mode with every tool.
+      if (boards && mode === "agent" && out.stoppedAtLimit && !signal.aborted) {
         const delay = await this.continueAfterStepLimit(args.chatId, s.rlm.maxSteps, args.text, out.stoppedAtLimit.lastText);
         if (delay !== null)
           out.finalText = `${out.stoppedAtLimit.lastText}\n\n(Stopped after ${s.rlm.maxSteps} steps with open steps on the task board; the IDE continues in ${delay} s. Cancel the wake-up on the task card to stop.)`.trim();
       }
 
-      // 7. persist
+      // 7. persist. A plan run outlives the turn only while a wake-up is pending to continue it.
+      await this.endRun(args.chatId, signal.aborted ? "cancelled" : "done", emit);
       meta.workLog = out.workLog;
-      await this.d.conversations.updateTurn(turn.id, { assistantText: out.finalText, status: "done", meta, events: this.runner.bufferedEvents(turn.id) });
+      await this.d.conversations.updateTurn(turn.id, { assistantText: out.finalText, status: "done", meta, events: this.runner.bufferedEvents(turn.id) }).catch(() => undefined);
       emit({ type: "turn_done", finalText: out.finalText, usage: out.usage });
       // Facts are learned only from what the user wrote, never from the IDE's own wake-up messages.
-      void this.memory.saveTurn(scope, s.memory, args.text, out.finalText).then(() => (wakeup ? undefined : this.memory.learnFacts(scope, s.memory, args.text, out.finalText)));
+      void this.memory
+        .saveTurn(scope, s.memory, args.text, out.finalText)
+        .then(() => (wakeup ? undefined : this.memory.learnFacts(scope, s.memory, args.text, out.finalText)))
+        .catch(() => undefined);
     } catch (e) {
       const aborted = signal.aborted || (e instanceof Error && e.name === "AbortError");
+      endState = aborted ? "cancelled" : "error";
+      await this.endRun(args.chatId, endState, emit).catch(() => undefined);
       if (aborted) {
         emit({ type: "turn_cancelled", partialText: partial });
-        await this.d.conversations.updateTurn(turn.id, { assistantText: partial, status: "cancelled", meta, events: this.runner.bufferedEvents(turn.id) });
+        await this.d.conversations.updateTurn(turn.id, { assistantText: partial, status: "cancelled", meta, events: this.runner.bufferedEvents(turn.id) }).catch(() => undefined);
       } else {
         const message = e instanceof Error ? e.message : String(e);
         this.d.log.error("turn failed", message);
         emit({ type: "turn_error", message });
-        await this.d.conversations.updateTurn(turn.id, { assistantText: partial, status: "error", meta, events: this.runner.bufferedEvents(turn.id) });
+        await this.d.conversations.updateTurn(turn.id, { assistantText: partial, status: "error", meta, events: this.runner.bufferedEvents(turn.id) }).catch(() => undefined);
       }
     } finally {
       this.executor.endToolTurn(turn.id);
       this.d.status.kernel("idle");
     }
   }
+
+  /** Ends the chat's plan run unless a wake-up is pending to continue it. Safe to call when no run exists. */
+  private async endRun(chatId: string, status: Exclude<PlanRunStatus, "running">, emit: (e: TurnEventBody) => void): Promise<void> {
+    const store = this.d.planRuns;
+    if (!store) return;
+    const run = await store.activeRun(chatId);
+    if (!run) return;
+    if (status === "done" && (await this.d.boards?.get(chatId).catch(() => null))?.wakeup) return;
+    await store.finishRun(run.id, status);
+    emit({ type: "plan_run", path: run.path, runId: run.id, status });
+  }
+
+  /** A todo changed in the database: the plan file header follows and the UI hears about it. */
+  private planChanged(c: PlanTodoChange): void {
+    const turnId = this.runner.activeTurn(c.chatId);
+    if (turnId) this.runner.emit(turnId, { type: "plan_todo", path: c.path, runId: c.runId, todoId: c.todo.id, status: c.todo.status, agentId: c.todo.agentId });
+    const root = c.workspaceId ?? this.d.workspace.root();
+    if (root) void this.d.planFiles?.setStatuses(root, c.path, [{ id: c.todo.id, status: c.todo.status }]).catch((e) => this.d.log.warn("plan header update failed", String(e)));
+  }
+
+  /** Instructions of the mode, rendered into the system prompt of every model call of the turn. */
+  private async modeBlock(mode: AgentMode, chatId: string, run: PlanRun | null = null, planBuild?: { path: string; name?: string }): Promise<string> {
+    if (mode === "agent" && run) {
+      const rows = run.todos.map((t) => `- [${t.status}] ${t.id}: ${t.content}${t.agentId && t.status === "in_progress" ? ` (held by ${t.agentId})` : ""}`).join("\n");
+      return render(this.d.prompts.get("modes/build_run.md"), { plan_path: run.path, todos: rows || "(no todos)" }).trim();
+    }
+    if (mode === "agent" && planBuild) {
+      return render(this.d.prompts.get("modes/build_plain.md"), { plan_path: planBuild.path }).trim();
+    }
+    if (mode === "agent") return "";
+    if (mode === "plan") {
+      const plan = await this.d.plans?.get(chatId).catch(() => null);
+      return render(this.d.prompts.get(plan ? "modes/plan_revise.md" : "modes/plan.md"), { plan_path: plan?.path ?? "" }).trim();
+    }
+    return render(this.d.prompts.get(`modes/${mode}.md`), { debug_log: `.RLMcode/debug/${chatId}.log` }).trim();
+  }
+
+  /** Build: an Agent turn that implements the chat's plan. The file is read from disk when the turn starts, so edits the user made in the editor count. */
+  async buildPlan(chatId: string, planPath?: string): Promise<{ turnId: string }> {
+    const plan = await this.d.plans?.get(chatId).catch(() => null);
+    const path = planPath ?? plan?.path;
+    if (!path) throw new Error("This chat has no plan yet. Ask in Plan mode first.");
+    const store = this.d.planRuns;
+    const raw = await this.d.readMention(path);
+    const doc = parsePlan(raw);
+    const name = planTitle(doc, path);
+    const previous = store ? await store.latestRun(chatId) : null;
+    const intent = planBuildIntent({
+      name,
+      path,
+      doc,
+      previous: previous ? { path: previous.path, status: previous.status, fingerprint: previous.fingerprint } : null,
+    });
+    const planBuild = { path, name };
+    if (!store) return this.send({ chatId, text: intent.text, editorContext: { mentions: [path] }, mode: "agent", planBuild });
+    if (this.building.has(chatId) || this.runner.isActive(chatId)) throw new Error("A turn is already running in this chat. Stop it first.");
+    this.building.add(chatId);
+    let started: PlanRun | null = null;
+    try {
+      // The file on disk is the source of truth. Continue keeps finished steps; a changed plan starts them over.
+      if (doc.todos.length) {
+        started = await store.startRun({
+          chatId,
+          workspaceId: this.d.workspace.root(),
+          path,
+          todos: doc.todos,
+          fingerprint: planFingerprint(doc),
+          fresh: intent.fresh,
+        });
+      }
+      return await this.send({ chatId, text: intent.text, editorContext: { mentions: [path] }, mode: "agent", planBuild });
+    } catch (e) {
+      if (started) await store.finishRun(started.id, "error").catch(() => undefined);
+      throw e;
+    } finally {
+      this.building.delete(chatId);
+    }
+  }
+
+  private readonly building = new Set<string>();
+  private readonly runningTurns = new Map<string, Promise<void>>();
 
   private async expandMentions(text: string, mentions: string[]): Promise<string> {
     if (!mentions.length) return text;

@@ -224,6 +224,10 @@ export interface KernelFactory {
     tools: ToolDescriptor[];
     onHostRequest: HostRequestHandler;
     outputLimitChars: number;
+    /** The cell may not write files or start processes by itself (Ask, Plan, Multitask coordinator). */
+    readOnly?: boolean;
+    /** `spawn_agents` is defined in the kernel; default true. */
+    spawn?: boolean;
   }): Promise<KernelSession>;
   sandboxInfo(): { mode: "bwrap" | "landlock" | "jobobject" | "none"; detail: string };
 }
@@ -234,6 +238,8 @@ export interface ToolContext {
   workspaceRoot: string;
   turnId: string;
   chatId: string;
+  /** Who is calling: `main` for the main agent, otherwise the id of the sub-agent. */
+  agentId?: string;
   signal: AbortSignal;
   /** Reaches the model in the cell output even when it does not print the tool's return value. */
   notice?: (text: string) => void;

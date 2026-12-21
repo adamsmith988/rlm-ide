@@ -11,8 +11,9 @@ type ListedModel = { id: string; contextLength: number | null };
 
 type Progress = { modelId: string; received: number; total: number; file: string; done: boolean; error?: string };
 
-const PRESETS: Array<{ label: string; baseUrl: string; needsKey: boolean }> = [
+const PRESETS: Array<{ label: string; baseUrl: string; needsKey: boolean; protocol?: ProviderConfig["protocol"] }> = [
   { label: "OpenAI", baseUrl: "https://api.openai.com/v1", needsKey: true },
+  { label: "Anthropic", baseUrl: "https://api.anthropic.com", needsKey: true, protocol: "anthropic-messages" },
   { label: "OpenRouter", baseUrl: "https://openrouter.ai/api/v1", needsKey: true },
   { label: "OmniRoute", baseUrl: "http://localhost:20128/v1", needsKey: true },
   { label: "Ollama", baseUrl: "http://localhost:11434/v1", needsKey: false },
@@ -253,6 +254,9 @@ function AddModel({ s }: { s: Settings }) {
   const [selected, setSelected] = useState<ListedModel[]>([]);
   const [kind, setKind] = useState<"chat" | "embed">("chat");
   const pid = providerId || apiProviders[0]?.id || "";
+  const provider = apiProviders.find((p) => p.id === pid);
+  const anthropic = provider?.protocol === "anthropic-messages";
+  const modelKind = anthropic ? "chat" : kind;
   const existing = useMemo(() => new Set(s.models.filter((m) => m.providerId === pid).map((m) => m.name)), [s.models, pid]);
   if (!apiProviders.length) return <div className="pt-3 text-[12px] text-dim">Add an API provider below to use remote models.</div>;
   if (!open)
@@ -283,8 +287,8 @@ function AddModel({ s }: { s: Settings }) {
         providerId: pid,
         name: p.id,
         label: p.id,
-        kind,
-        contextLength: kind === "chat" ? p.contextLength : null,
+        kind: modelKind,
+        contextLength: modelKind === "chat" ? p.contextLength : null,
         maxOutputTokens: null,
         dim: null,
       });
@@ -307,6 +311,7 @@ function AddModel({ s }: { s: Settings }) {
           setProviderId(v);
           setQuery("");
           setSelected([]);
+          if (apiProviders.find((p) => p.id === v)?.protocol === "anthropic-messages") setKind("chat");
         }}
       />
       <ProviderModelPicker
@@ -324,7 +329,11 @@ function AddModel({ s }: { s: Settings }) {
         }}
         onClear={() => setSelected([])}
       />
-      <Segmented value={kind} options={[["chat", "chat"], ["embed", "embed"]]} onChange={setKind} />
+      <Segmented
+        value={modelKind}
+        options={anthropic ? [["chat", "chat"]] : [["chat", "chat"], ["embed", "embed"]]}
+        onChange={setKind}
+      />
       <button
         className="btn btn-primary btn-sm"
         disabled={!selected.length && !query.trim()}
@@ -498,7 +507,14 @@ function Providers({ s }: { s: Settings }) {
 
   const add = async () => {
     const id = (label || p.label).toLowerCase().replace(/[^a-z0-9]+/g, "-") + "-" + Math.random().toString(36).slice(2, 6);
-    const prov: ProviderConfig = { id, kind: "openai_compat", label: label || p.label, baseUrl: (baseUrl || p.baseUrl).replace(/\/+$/, ""), hasKey: false };
+    const prov: ProviderConfig = {
+      id,
+      kind: "openai_compat",
+      label: label || p.label,
+      baseUrl: (baseUrl || p.baseUrl).replace(/\/+$/, ""),
+      hasKey: false,
+      ...(p.protocol ? { protocol: p.protocol } : {}),
+    };
     if (!prov.baseUrl) return toast("Base URL is required", "error");
     await updateSettings({ providers: [...s.providers, prov] });
     setLabel("");
@@ -513,10 +529,19 @@ function Providers({ s }: { s: Settings }) {
   };
 
   return (
-    <Section title="API providers" hint="Any OpenAI-compatible endpoint. Keys are encrypted with the OS keychain and never leave the main process.">
+      <Section title="API providers" hint="OpenAI-compatible or Anthropic Messages endpoints. Keys are encrypted with the OS keychain and never leave the main process.">
       {s.providers.map((pr) => (
         <div key={pr.id} data-provider={pr.id}>
-          <Row label={pr.label} hint={pr.kind === "local_onnx" ? "Runs on this machine" : pr.baseUrl}>
+          <Row
+            label={pr.label}
+            hint={
+              pr.kind === "local_onnx"
+                ? "Runs on this machine"
+                : pr.protocol === "anthropic-messages"
+                  ? `${pr.baseUrl} · Anthropic`
+                  : pr.baseUrl
+            }
+          >
             {pr.kind === "openai_compat" && (
               <>
                 {pr.managed ? <span className="text-[11.5px] text-faint">Managed in Free models</span> : <KeyInput providerId={pr.id} hasKey={pr.hasKey} />}
@@ -524,8 +549,12 @@ function Providers({ s }: { s: Settings }) {
                   className="iconbtn"
                   title="Remove provider"
                   onClick={() => {
-                    if (!confirm(`Remove ${pr.label} and its models?`)) return;
-                    void updateSettings({ providers: s.providers.filter((x) => x.id !== pr.id), models: s.models.filter((m) => m.providerId !== pr.id) });
+                    void useApp
+                      .getState()
+                      .askConfirm({ title: `Remove ${pr.label}?`, body: "This provider and its configured models will be removed.", confirm: "Remove", danger: true })
+                      .then((ok) => {
+                        if (ok) void updateSettings({ providers: s.providers.filter((x) => x.id !== pr.id), models: s.models.filter((m) => m.providerId !== pr.id) });
+                      });
                   }}
                 >
                   <ITrash size={14} />

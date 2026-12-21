@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import type { BrowserState, ChatSummary, OrchestratorStatus, Settings, StoredMessage, TaskBoardView, TurnEvent } from "@rlm/contracts";
+import { parsePlan, serializePlan, type AgentMode, type BrowserState, type ChatSummary, type OrchestratorStatus, type PlanTodo, type PlanTodoStatus, type Settings, type StoredMessage, type TaskBoardView, type TurnEvent } from "@rlm/contracts";
 import { call, errText } from "./api";
 import { applyEvent, settleApprovals, type ContextUsage, type UiMessage } from "./chat/model";
 import { notifyPinnedAgentTerminal } from "./components/terminal/terminalBus";
@@ -39,6 +39,42 @@ interface Toast {
   sticky?: boolean;
 }
 
+export interface ConfirmPrompt {
+  title: string;
+  body?: string;
+  confirm?: string;
+  cancel?: string;
+  danger?: boolean;
+}
+
+/** A todo as shown: the file's text, with the state of the running Build (agent holding it) laid over it. */
+export type PlanTodoView = PlanTodo & { agentId?: string | null; note?: string };
+
+/** A chat's plan file as the host reads it from disk, with its latest run. */
+export interface PlanInfo {
+  path: string;
+  name: string;
+  overview?: string;
+  ready: boolean;
+  todos: PlanTodoView[];
+  /** Fingerprint of the file on disk, ignoring todo status. */
+  fingerprint: string;
+  run?: { id: string; status: "running" | "done" | "error" | "cancelled"; fingerprint: string } | null;
+}
+
+/** The plan text with one todo's state replaced (an unchanged or unparseable text is returned as is). */
+function withTodoStatus(text: string, id: string, status: PlanTodoStatus): string {
+  try {
+    const doc = parsePlan(text);
+    const t = doc.todos.find((x) => x.id === id);
+    if (!t || t.status === status) return text;
+    t.status = status;
+    return serializePlan(doc);
+  } catch {
+    return text;
+  }
+}
+
 export interface AppState {
   settings: Settings | null;
   workspace: { root: string; name: string } | null;
@@ -65,12 +101,20 @@ export interface AppState {
   git: { branch: string | null; dirty: number };
   palette: null | "commands" | "files";
   toasts: Toast[];
+  confirmDialog: (ConfirmPrompt & { resolve: (ok: boolean) => void }) | null;
   treeVersion: number;
   browser: boolean;
   browserState: BrowserState;
   attachments: Attachment[];
   /** Live output of the code the agent is running, shown in the bottom panel. */
   agentLog: string;
+  /** Mode of the next message in the open chat; Build and sub-chats send in Agent mode. */
+  composerMode: AgentMode;
+  /** Each chat keeps its own mode: switching chats never carries Plan or Debug into another one. */
+  composerModes: Record<string, AgentMode>;
+  setComposerMode(mode: AgentMode): void;
+  /** Plan file of each chat (null: none yet). */
+  plans: Record<string, PlanInfo | null>;
 
   set(p: Partial<AppState>): void;
   openInBrowser(url: string): Promise<void>;
@@ -78,6 +122,9 @@ export interface AppState {
   detach(id: string): void;
   toast(text: string, tone?: "info" | "error"): void;
   dismissToast(id: number): void;
+  askConfirm(opts: ConfirmPrompt): Promise<boolean>;
+  resolveConfirm(ok: boolean): void;
+  deleteChat(chatId: string): Promise<void>;
   loadSettings(): Promise<void>;
   updateSettings(patch: Record<string, unknown>): Promise<void>;
   openWorkspace(root: string): Promise<void>;
@@ -99,7 +146,10 @@ export interface AppState {
   selectChat(id: string | null): Promise<void>;
   newChat(): Promise<string>;
   /** Resolves false when the message could not be sent (the composer keeps the text). */
-  sendMessage(text: string, mentions: string[]): Promise<boolean>;
+  sendMessage(text: string, mentions: string[], mode?: AgentMode, skills?: string[]): Promise<boolean>;
+  loadPlan(chatId: string): Promise<void>;
+  /** Starts an Agent turn that implements the plan file (the chat's plan when no path is given). */
+  buildPlan(path?: string): Promise<void>;
   stopTurn(): Promise<void>;
   onTurnEvent(ev: TurnEvent): void;
   onTaskBoard(b: TaskBoardView): void;
@@ -131,7 +181,7 @@ function attachmentMarkdown(a: Attachment): string {
 export const pendingLine: { path: string; line: number } | { path: ""; line: 0 } = { path: "", line: 0 };
 
 function toUi(m: StoredMessage): UiMessage {
-  let ui: UiMessage = { id: m.id, turnId: m.turnId, role: m.role, origin: m.origin, text: m.text, status: m.status, blocks: [], lastSeq: -1, feedback: m.feedback ?? null };
+  let ui: UiMessage = { id: m.id, turnId: m.turnId, role: m.role, origin: m.origin, mode: m.mode, planBuild: m.planBuild, text: m.text, status: m.status, blocks: [], lastSeq: -1, feedback: m.feedback ?? null };
   if (m.role === "assistant" && m.events?.length) {
     // Cap replay size — unbounded event streams were blowing the renderer heap (white screen / OOM).
     const evs = m.events.length > 800 ? m.events.slice(-800) : m.events;
@@ -171,11 +221,15 @@ export const useApp = create<AppState>((set, get) => ({
   git: { branch: null, dirty: 0 },
   palette: null,
   toasts: [],
+  confirmDialog: null,
   treeVersion: 0,
   browser: false,
   browserState: { open: false, url: "", title: "", loading: false, canGoBack: false, canGoForward: false, devtools: false, picking: false, agent: null, error: null, tabs: [], activeId: null, console: [] },
   attachments: [],
   agentLog: "",
+  composerMode: "agent",
+  composerModes: {},
+  plans: {},
 
   set: (p) => set(p),
 
@@ -208,6 +262,51 @@ export const useApp = create<AppState>((set, get) => ({
 
   dismissToast(id) {
     set({ toasts: get().toasts.filter((t) => t.id !== id) });
+  },
+
+  askConfirm(opts) {
+    const prev = get().confirmDialog;
+    if (prev) prev.resolve(false);
+    return new Promise<boolean>((resolve) => {
+      set({ confirmDialog: { ...opts, resolve } });
+    });
+  },
+
+  resolveConfirm(ok) {
+    const cur = get().confirmDialog;
+    if (!cur) return;
+    set({ confirmDialog: null });
+    cur.resolve(ok);
+  },
+
+  async deleteChat(chatId) {
+    try {
+      await call("chat:delete", { chatId });
+      const st = get();
+      const messages = { ...st.messages };
+      const plans = { ...st.plans };
+      const boards = { ...st.boards };
+      const context = { ...st.context };
+      const composerModes = { ...st.composerModes };
+      delete messages[chatId];
+      delete plans[chatId];
+      delete boards[chatId];
+      delete context[chatId];
+      delete composerModes[chatId];
+      const wasOpen = st.chatId === chatId;
+      set({
+        messages,
+        plans,
+        boards,
+        context,
+        composerModes,
+        chats: st.chats.filter((c) => c.id !== chatId),
+        ...(wasOpen ? { chatId: null, composerMode: "agent" } : {}),
+      });
+      await get().refreshChats();
+    } catch (e) {
+      get().toast(`Could not delete chat: ${errText(e)}`, "error");
+    }
   },
 
   async loadSettings() {
@@ -374,14 +473,25 @@ export const useApp = create<AppState>((set, get) => ({
     set({ chats });
   },
 
+  setComposerMode(mode) {
+    const id = get().chatId;
+    set({ composerMode: mode, ...(id ? { composerModes: { ...get().composerModes, [id]: mode } } : {}) });
+  },
+
   async selectChat(id) {
-    set({ chatId: id });
+    set({ chatId: id, composerMode: id ? (get().composerModes[id] ?? "agent") : "agent" });
     if (!id) return;
     void get().loadBoard(id);
+    void get().loadPlan(id);
     try {
       // History is text-only from the host (no multi‑MB event replay) — keeps click-to-open from OOM'ing.
       const msgs = await call<StoredMessage[]>("chat:messages", { chatId: id });
       set({ messages: { ...get().messages, [id]: msgs.map(toUi) } });
+      // A chat opened for the first time continues in the mode of its last turn.
+      if (!get().composerModes[id]) {
+        const last = [...msgs].reverse().find((m) => m.role === "user" && m.mode);
+        if (last?.mode && get().chatId === id) set({ composerMode: last.mode, composerModes: { ...get().composerModes, [id]: last.mode } });
+      }
       const active = await call<string | null>("chat:activeTurn", { chatId: id });
       if (active) {
         const list = get().messages[id] ?? [];
@@ -403,11 +513,41 @@ export const useApp = create<AppState>((set, get) => ({
   async newChat() {
     const c = await call<ChatSummary>("chat:create", { title: "New chat" });
     await get().refreshChats();
-    set({ chatId: c.id, messages: { ...get().messages, [c.id]: [] }, agent: true });
+    set({ chatId: c.id, messages: { ...get().messages, [c.id]: [] }, agent: true, composerModes: { ...get().composerModes, [c.id]: get().composerMode } });
+    await get().loadPlan(c.id);
     return c.id;
   },
 
-  async sendMessage(typed, mentions) {
+  async loadPlan(chatId) {
+    const plan = await call<PlanInfo | null>("plan:get", { chatId }).catch(() => null);
+    set({ plans: { ...get().plans, [chatId]: plan } });
+  },
+
+  async buildPlan(path) {
+    try {
+      const chatId = get().chatId ?? (await get().newChat());
+      const plan = get().plans[chatId];
+      const target = path ?? plan?.path;
+      // Build reads the plan from disk: an edit still only in the open tab is saved first, and a failed save stops the Build.
+      const open = target ? get().tabs.find((t) => t.kind === "file" && t.path === target) : undefined;
+      if (open && open.content !== open.saved) {
+        await get().saveTab(open.id);
+        const after = get().tabs.find((t) => t.id === open.id);
+        if (after && after.content !== after.saved) {
+          get().toast("The plan has unsaved changes that could not be saved, so Build was not started.", "error");
+          return;
+        }
+      }
+      set({ composerMode: "agent", agent: true, composerModes: { ...get().composerModes, [chatId]: "agent" } });
+      await call("plan:build", { chatId, path: target });
+      await get().loadPlan(chatId);
+    } catch (e) {
+      get().toast(`Could not build the plan: ${errText(e)}`, "error");
+    }
+  },
+
+  async sendMessage(typed, mentions, modeArg, skills) {
+    const mode = modeArg ?? get().composerMode;
     const tab = get().tabs.find((t) => t.id === get().activeTab);
     const attachments = get().attachments;
     const text = attachments.length ? `${typed || "See the attached browser context."}\n\n${attachments.map(attachmentMarkdown).join("\n\n")}` : typed;
@@ -422,9 +562,11 @@ export const useApp = create<AppState>((set, get) => ({
           openFiles: get().tabs.filter((t) => t.kind === "file").map((t) => t.path),
           mentions,
         },
+        mode,
+        ...(skills?.length ? { skills } : {}),
       });
       const list = get().messages[chatId] ?? [];
-      const user: UiMessage = { id: `${turnId}:u`, turnId, role: "user", text, status: "done", blocks: [], lastSeq: -1 };
+      const user: UiMessage = { id: `${turnId}:u`, turnId, role: "user", mode, text, status: "done", blocks: [], lastSeq: -1 };
       const assistant: UiMessage = { id: `${turnId}:a`, turnId, role: "assistant", text: "", status: "running", blocks: [], lastSeq: -1, startedAt: Date.now() };
       const existing = list.filter((m) => m.turnId !== turnId);
       const buffered = list.find((m) => m.turnId === turnId && m.role === "assistant");
@@ -486,6 +628,22 @@ export const useApp = create<AppState>((set, get) => ({
         set({ treeVersion: get().treeVersion + 1 });
       }
       if (ev.type === "turn_done" || ev.type === "turn_error" || ev.type === "turn_cancelled") void get().refreshGit();
+      if (ev.type === "plan_saved" || ev.type === "turn_done" || ev.type === "plan_run") void get().loadPlan(chatId);
+      if (ev.type === "plan_todo") {
+        // The host changed a todo's state: the plan card and an open copy of the file follow it, unsaved edits stay.
+        const info = get().plans[chatId];
+        if (info && info.path === ev.path) {
+          set({ plans: { ...get().plans, [chatId]: { ...info, todos: info.todos.map((t) => (t.id === ev.todoId ? { ...t, status: ev.status, agentId: ev.agentId } : t)) } } });
+        }
+        const t = get().tabs.find((x) => x.kind === "file" && x.path === ev.path);
+        if (t) set({ tabs: get().tabs.map((x) => (x.id === t.id ? { ...x, content: withTodoStatus(x.content, ev.todoId, ev.status), saved: withTodoStatus(x.saved, ev.todoId, ev.status) } : x)) });
+      }
+      if (ev.type === "plan_saved") {
+        // The plan file changed on disk: an open copy that has no unsaved edits follows it.
+        const t = get().tabs.find((x) => x.kind === "file" && x.path === ev.path);
+        if (t && t.content === t.saved) void call<{ content: string }>("fs:readFile", { path: ev.path }).then((r) => set({ tabs: get().tabs.map((x) => (x.id === t.id && x.content === x.saved ? { ...x, content: r.content, saved: r.content } : x)) }));
+        set({ treeVersion: get().treeVersion + 1 });
+      }
       return;
     }
     if (ev.type === "turn_started" && msgs[ev.chatId]) {
@@ -493,7 +651,7 @@ export const useApp = create<AppState>((set, get) => ({
       const list = msgs[ev.chatId]!;
       const user: UiMessage[] = list.some((m) => m.turnId === ev.turnId && m.role === "user")
         ? []
-        : [{ id: `${ev.turnId}:u`, turnId: ev.turnId, role: "user", origin: ev.origin, text: ev.userText, status: "done", blocks: [], lastSeq: -1 }];
+        : [{ id: `${ev.turnId}:u`, turnId: ev.turnId, role: "user", origin: ev.origin, mode: ev.mode, planBuild: ev.planBuild, text: ev.userText, status: "done", blocks: [], lastSeq: -1 }];
       const assistant = applyEvent({ id: `${ev.turnId}:a`, turnId: ev.turnId, role: "assistant", text: "", status: "running", blocks: [], lastSeq: -1, startedAt: Date.now() }, ev);
       set({ messages: { ...msgs, [ev.chatId]: [...list, ...user, assistant] } });
     }

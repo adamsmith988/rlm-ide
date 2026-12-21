@@ -3,24 +3,29 @@
 import { existsSync, readFileSync } from "node:fs";
 import { promises as fsp } from "node:fs";
 import path from "node:path";
-import { BUILTIN, Settings, type ModelConfig, type TurnEvent } from "@rlm/contracts";
+import { BUILTIN, PLAN_DIR, PLAN_EXT, RLMCODE_DIR, Settings, parsePlan, planFingerprint, planTitle, slugifyPlan, uniqueSlug, type AgentMode, type ModelConfig, type TurnEvent } from "@rlm/contracts";
 import { Orchestrator, TaskBoards, newId, type StatusPort, type TaskBoard } from "@rlm/core";
 import {
   ConsoleLogger,
   createBuiltinTools,
+  createPlanFileSync,
   FilePrompts,
   FileSnapshotStore,
   FileTaskBoardStore,
+  importLegacyChatPlans,
   LocalBridgeChat,
   openDb,
   ProcessManager,
   ProviderRouter,
   PythonKernelFactory,
+  isUnderPlanDir,
   resolveInside,
+  resolvedRel,
   SqliteConversationRepo,
   SqliteEditJournal,
   SqliteMemoryStore,
   SqlitePinnedFacts,
+  SqlitePlanStore,
   ToolRegistry,
   Workspace,
   type InferenceRequest,
@@ -198,6 +203,7 @@ let workspace: Workspace | null = null;
 let pinned: SqlitePinnedFacts | null = null;
 let kernels: PythonKernelFactory | null = null;
 let repo: SqliteConversationRepo | null = null;
+let chatPlans: SqlitePlanStore | null = null;
 let modelDirs: string[] = [];
 const pm = new ProcessManager();
 
@@ -278,6 +284,12 @@ function init(i: Record<string, unknown>): void {
   });
   boards.onChange((b) => post({ kind: "task-board", board: boardView(b) }));
 
+  const plans = new SqlitePlanStore(db);
+  chatPlans = plans;
+  const legacyPlans = path.join(path.dirname(String(i.snapshotsDir)), "chat-plans.json");
+  void importLegacyChatPlans(legacyPlans, plans)
+    .then((n) => (n ? log.info(`moved ${n} chat plan mapping(s) into the database`) : undefined))
+    .catch((e) => log.warn("chat plan import failed", String(e)));
   const tools = new ToolRegistry([
     ...createBuiltinTools({
       processes: pm,
@@ -299,6 +311,12 @@ function init(i: Record<string, unknown>): void {
       beforeFileWrite: async (relPath, content) => {
         await hostRequest("history-snapshot", { path: relPath, content });
       },
+      plan: {
+        store: plans,
+        ask: (turnId, questions, signal) => orch!.runner.askQuestions(turnId, questions, signal),
+        saved: (turnId, info) => orch!.runner.emit(turnId, { type: "plan_saved", ...info }),
+      },
+      debug: { wait: (turnId, message, signal) => orch!.runner.waitForUser(turnId, message, signal) },
     }),
     ...boards.tools(),
   ]);
@@ -327,12 +345,79 @@ function init(i: Record<string, unknown>): void {
       return fsp.readFile(resolveInside(root, p), "utf8");
     },
     boards,
-    skillsBlock: () => skills.catalog(),
+    skillsBlock: (opts) => skills.block(opts),
+    plans: { get: (chatId) => plans.getChatPlan(chatId) },
+    planRuns: plans,
+    planFiles: createPlanFileSync(),
   });
+  // Runs left over from a crash or a closed IDE hold no agent any more. Only the first copy of the IDE on a profile sweeps them.
+  if (i.recoverTurns !== false) {
+    void plans.cancelStale().then((n) => (n ? log.warn(`cancelled ${n} plan run(s) left running by the last session`) : undefined)).catch((e) => log.warn("plan run sweep failed", String(e)));
+  }
   void orch.startScheduler();
   publishModel();
+  mcp.setHeaderSource((id) => keys[`mcp:${id}:headers`] ?? "");
   void mcp.sync(settings.mcp);
   void skills.sync(settings.skills, workspace.root());
+}
+
+/** The chat's plan file as the UI needs it: path, title, readiness and the todo list read from disk. */
+async function planView(chatId: string) {
+  const root = workspace?.root();
+  const p = await chatPlans?.getChatPlan(chatId);
+  if (!root || !p) return null;
+  try {
+    const doc = parsePlan(await fsp.readFile(resolveInside(root, p.path), "utf8"));
+    // While a run exists for this file its database state is the truth for statuses; the file header follows it.
+    const run = await chatPlans!.latestRun(chatId);
+    const live = run && run.path === p.path ? run : null;
+    const byId = new Map((live?.todos ?? []).map((t) => [t.id, t]));
+    const todos = doc.todos.map((t) => {
+      const r = live?.status === "running" ? byId.get(t.id) : undefined;
+      return { ...t, status: r?.status ?? t.status, agentId: r?.agentId ?? null, note: r?.note ?? "" };
+    });
+    return {
+      path: p.path,
+      name: planTitle(doc, p.path),
+      overview: doc.overview,
+      ready: p.ready,
+      fingerprint: planFingerprint(doc),
+      todos,
+      run: live ? { id: live.id, status: live.status, fingerprint: live.fingerprint } : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function copyPlanIntoRlmcode(rel: string): Promise<{ path: string; copied: boolean }> {
+  const root = workspace?.root();
+  if (!root) throw new Error("Open a folder first.");
+  const resolved = resolvedRel(root, rel);
+  if (isUnderPlanDir(resolved)) return { path: resolved, copied: false };
+  const text = await fsp.readFile(resolveInside(root, resolved), "utf8");
+  const doc = parsePlan(text);
+  const dir = resolveInside(root, PLAN_DIR);
+  await fsp.mkdir(dir, { recursive: true });
+  const names = new Set(await fsp.readdir(dir).catch(() => [] as string[]));
+  const slug = uniqueSlug(slugifyPlan(planTitle(doc, resolved)), (c) => names.has(`${c}${PLAN_EXT}`));
+  const dest = `${PLAN_DIR}/${slug}${PLAN_EXT}`;
+  await fsp.writeFile(resolveInside(root, dest), text, "utf8");
+  return { path: dest, copied: true };
+}
+
+async function copyChatIntoRlmcode(chatId: string): Promise<{ path: string }> {
+  const root = workspace?.root();
+  if (!root) throw new Error("Open a folder first.");
+  const out = await orch!.exportChat(chatId);
+  const dir = resolveInside(root, `${RLMCODE_DIR}/chats`);
+  await fsp.mkdir(dir, { recursive: true });
+  const stamp = new Date().toISOString().slice(0, 16).replace(/[-:]/g, "").replace("T", "-");
+  const names = new Set(await fsp.readdir(dir).catch(() => [] as string[]));
+  const slug = uniqueSlug(`${slugifyPlan(out.title)}-${stamp}`, (c) => names.has(`${c}.md`));
+  const rel = `${RLMCODE_DIR}/chats/${slug}.md`;
+  await fsp.writeFile(resolveInside(root, rel), out.markdown, "utf8");
+  return { path: rel };
 }
 
 function boardView(b: TaskBoard) {
@@ -389,7 +474,9 @@ const methods: Record<string, Handler> = {
   "chat:create": (a) => orch!.createChat(String(a.title ?? "New chat")),
   "chat:rename": (a) => orch!.renameChat(String(a.chatId), String(a.title)),
   "chat:export": (a) => orch!.exportChat(String(a.chatId)),
-  "chat:delete": (a) => orch!.deleteChat(String(a.chatId)),
+  "chat:delete": async (a) => {
+    await orch!.deleteChat(String(a.chatId));
+  },
   "chat:messages": (a) => orch!.messages(String(a.chatId)),
   "chat:send": (a) =>
     orch!.send({
@@ -397,7 +484,15 @@ const methods: Record<string, Handler> = {
       text: String(a.text),
       editorContext: (a.editorContext as Record<string, never>) ?? {},
       toolGroups: a.toolGroups as string[] | undefined,
+      mode: (a.mode as AgentMode | undefined) ?? "agent",
+      skills: Array.isArray(a.skills) ? a.skills.map(String) : undefined,
     }),
+  "chat:answer": (a) => orch!.runner.resolveQuestion(String(a.questionId), a.answers as never, String(a.chatId)),
+  "chat:debugContinue": (a) => orch!.runner.resolveWait(String(a.waitId), a.outcome as "reproduced", a.note ? String(a.note) : undefined, String(a.chatId)),
+  "plan:get": (a) => planView(String(a.chatId)),
+  "plan:build": (a) => orch!.buildPlan(String(a.chatId), a.path ? String(a.path) : undefined),
+  "rlmcode:copyPlan": (a) => copyPlanIntoRlmcode(String(a.path)),
+  "rlmcode:copyChat": (a) => copyChatIntoRlmcode(String(a.chatId)),
   "chat:stop": (a) => orch!.stop(String(a.turnId)),
   "chat:subscribe": (a) => orch!.runner.replay(String(a.turnId), Number(a.lastSeq ?? -1)),
   "chat:activeTurn": (a) => orch!.runner.activeTurn(String(a.chatId)),
@@ -547,6 +642,7 @@ parent.on("message", (e) => {
         keys = (m.keys as Record<string, string>) ?? keys;
         router?.invalidate();
         publishModel();
+        mcp.setHeaderSource((id) => keys[`mcp:${id}:headers`] ?? "");
         void mcp.sync(settings.mcp);
         void skills.sync(settings.skills, workspace?.root() ?? null);
         break;

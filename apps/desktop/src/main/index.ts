@@ -14,6 +14,7 @@ import { checkPage, type PageCheckArgs } from "./page_check";
 import { PreviewService } from "./preview_service";
 import { paths } from "./paths";
 import { PtyService } from "./pty_service";
+import { mcpHeadersKey, mergeMcpHeaders, splitMcpHeaders } from "./mcp_headers";
 import { SecretStore, SettingsStore } from "./settings_store";
 import { canonicalFolder, FolderLocks, folderFromArgv, secondarySessionDir } from "./instance";
 import { TeamManager } from "./team_manager";
@@ -180,8 +181,34 @@ function openNewWindow(root: string | null): void {
   child.unref();
 }
 
+function rememberMcpHeaders(rows: { id: string; headers: string }[]): void {
+  for (const row of rows) secrets.set(mcpHeadersKey(row.id), row.headers);
+}
+
+function mcpHeaderBundle(): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const m of settings.get().mcp) {
+    const v = secrets.get(mcpHeadersKey(m.id));
+    if (v) out[mcpHeadersKey(m.id)] = v;
+  }
+  return out;
+}
+
+function settingsForUi(s: Settings): Settings {
+  return mergeMcpHeaders(s, (id) => secrets.get(mcpHeadersKey(id)));
+}
+
+/** One-time: headers already sitting in settings.json move into the secret store and the file copy is cleared. */
+function migrateMcpHeadersFromDisk(): void {
+  const cur = settings.get();
+  const split = splitMcpHeaders(cur);
+  if (!split.headers.length) return;
+  rememberMcpHeaders(split.headers);
+  settings.update({ mcp: split.settings.mcp });
+}
+
 function pushSettingsToOrchestrator(s: Settings): void {
-  orch.post({ kind: "settings", settings: s, keys: secrets.all() });
+  orch.post({ kind: "settings", settings: splitMcpHeaders(s).settings, keys: { ...secrets.all(), ...mcpHeaderBundle() } });
 }
 
 /** When RLM_DISPLAY=secondary, place the window on a non-primary monitor before show (test harness). */
@@ -317,6 +344,12 @@ const ORCH_CHANNELS = new Set<IpcChannel>([
   "chat:messages",
   "chat:export",
   "chat:send",
+  "chat:answer",
+  "chat:debugContinue",
+  "plan:get",
+  "plan:build",
+  "rlmcode:copyPlan",
+  "rlmcode:copyChat",
   "chat:stop",
   "chat:subscribe",
   "chat:activeTurn",
@@ -389,7 +422,7 @@ async function handle(channel: IpcChannel, payload: Record<string, unknown>): Pr
         const raw = JSON.parse(readFileSync(path.join(root, ".rlm", "settings.json"), "utf8"));
         const merged = mergeWorkspaceSettings(settings.get(), raw);
         pushSettingsToOrchestrator(merged);
-        send("settings", merged);
+        send("settings", settingsForUi(merged));
       } catch {
         /* no workspace settings file */
       }
@@ -444,7 +477,7 @@ async function handle(channel: IpcChannel, payload: Record<string, unknown>): Pr
     case "pty:kill":
       return pty.kill(String(payload.id));
     case "settings:get": {
-      const user = settings.get();
+      const user = settingsForUi(settings.get());
       const root = fsService.current();
       if (!root) return user;
       try {
@@ -455,7 +488,15 @@ async function handle(channel: IpcChannel, payload: Record<string, unknown>): Pr
       }
     }
     case "settings:update": {
-      const next = settings.update(payload.patch as Record<string, unknown>);
+      const patch = { ...(payload.patch as Record<string, unknown>) };
+      if (Array.isArray(patch.mcp)) {
+        const rows = patch.mcp as Array<{ id?: string; headers?: string }>;
+        const live = new Set(rows.map((m) => String(m.id ?? "")));
+        for (const old of settings.get().mcp) if (!live.has(old.id)) secrets.set(mcpHeadersKey(old.id), "");
+        rememberMcpHeaders(rows.filter((m) => m.id).map((m) => ({ id: String(m.id), headers: String(m.headers ?? "") })));
+        patch.mcp = rows.map((m) => ({ ...m, headers: "" }));
+      }
+      const next = settingsForUi(settings.update(patch));
       const root = fsService.current();
       if (!root) return next;
       try {
@@ -743,6 +784,7 @@ app.whenReady().then(async () => {
   registerModelProtocol();
   preview.register();
   registerIpc();
+  migrateMcpHeadersFromDisk();
   orch.start({
     dbPath: paths.db,
     snapshotsDir: paths.snapshots,
@@ -752,8 +794,8 @@ app.whenReady().then(async () => {
     pythonCandidates: paths.pythonCandidates(),
     modelDirs: paths.modelDirs,
     vecExtension: paths.vecExtension(),
-    settings: settings.get(),
-    keys: secrets.all(),
+    settings: splitMcpHeaders(settings.get()).settings,
+    keys: { ...secrets.all(), ...mcpHeaderBundle() },
     recoverTurns: primary,
   });
   let devices = JSON.stringify([settings.get().local.preferredDevice, settings.get().local.cpuThreads]);
@@ -766,7 +808,7 @@ app.whenReady().then(async () => {
     }
     secrets.pruneProviders(s.providers.map((p) => p.id));
     pushSettingsToOrchestrator(s);
-    send("settings", s);
+    send("settings", settingsForUi(s));
   });
   settings.watch();
   createWindow();

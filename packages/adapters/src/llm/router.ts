@@ -151,7 +151,13 @@ export class ProviderRouter implements ModelRouterPort, ModelCatalogPort {
     }
     const base = provider.baseUrl.replace(/\/+$/, "");
     const res = await fetch(`${base}/models`, { headers: headers(key), signal: AbortSignal.timeout(10000) });
-    if (!res.ok) throw new Error(`model listing failed (${res.status})`);
+    if (!res.ok) {
+      if (res.status === 401 || res.status === 403) {
+        const why = key ? "the server rejected the API key" : "this provider needs an API key";
+        throw new Error(`model listing failed (${res.status}): ${why}. Check the key, or type a model id.`);
+      }
+      throw new Error(`model listing failed (${res.status})`);
+    }
     const j = (await res.json()) as { data?: Array<Record<string, unknown>> };
     return (j.data ?? [])
       .map((m) => {

@@ -57,14 +57,22 @@ export class McpHub {
   private conns = new Map<string, Conn>();
   private generation = 0;
 
-  constructor(private readonly log: (m: string) => void) {}
+  constructor(
+    private readonly log: (m: string) => void,
+    private headerFor: (id: string) => string = () => "",
+  ) {}
+
+  /** Headers come from the main-process secret store, never from settings.json. */
+  setHeaderSource(fn: (id: string) => string): void {
+    this.headerFor = fn;
+  }
 
   async sync(servers: McpServerConfig[]): Promise<void> {
     const gen = ++this.generation;
     const wanted = new Map(
       servers
         .filter((s) => s.enabled && (s.transport === "stdio" ? s.command.trim() : s.url.trim()))
-        .map((s) => [s.id, normalizeCfg(s)]),
+        .map((s) => [s.id, normalizeCfg(s, this.headerFor(s.id))]),
     );
     for (const [id, conn] of this.conns) {
       if (!wanted.has(id) || JSON.stringify(publicCfg(wanted.get(id)!)) !== JSON.stringify(publicCfg(conn.cfg))) this.stop(id);
@@ -198,7 +206,7 @@ export class McpHub {
    */
   private async startSse(cfg: McpServerConfig): Promise<Conn> {
     const url = cfg.url.trim();
-    const headers = parseEnv(cfg.headers);
+    const headers = parseEnv(this.headerFor(cfg.id));
     const abort = new AbortController();
     const conn: SseConn = {
       kind: "sse",
@@ -399,7 +407,7 @@ export class McpHub {
     const headers: Record<string, string> = {
       "Content-Type": "application/json",
       Accept: conn.kind === "sse" ? "application/json, text/event-stream" : "application/json",
-      ...parseEnv(conn.cfg.headers),
+      ...parseEnv(this.headerFor(conn.cfg.id)),
     };
     if (conn.sessionId) headers["Mcp-Session-Id"] = conn.sessionId;
     const ctrl = new AbortController();
@@ -498,7 +506,7 @@ export class McpHub {
   }
 }
 
-function normalizeCfg(c: McpServerConfig): McpServerConfig {
+function normalizeCfg(c: McpServerConfig, headers: string): McpServerConfig {
   return {
     id: c.id,
     name: c.name,
@@ -507,7 +515,7 @@ function normalizeCfg(c: McpServerConfig): McpServerConfig {
     args: c.args ?? "",
     env: c.env ?? "",
     url: c.url ?? "",
-    headers: c.headers ?? "",
+    headers,
     timeoutMs: c.timeoutMs ?? 20000,
     enabled: c.enabled !== false,
   };

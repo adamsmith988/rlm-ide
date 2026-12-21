@@ -1,3 +1,4 @@
+import type { AgentMode } from "@rlm/contracts";
 import type { Block, UiMessage } from "../../chat/model";
 
 export type RunFilter = "all" | "subagents" | "tools" | "code";
@@ -17,6 +18,9 @@ export type RunNode = {
   /** Source block when kind is subagent/cell/tool. */
   block?: Block;
   userText?: string;
+  /** Mode the turn ran in (shown with its mode color on user and root rows). */
+  mode?: AgentMode;
+  planBuild?: { path: string; name?: string };
 };
 
 export type RunTurn = {
@@ -110,24 +114,31 @@ export function buildRunForest(messages: UiMessage[]): RunTurn[] {
     ];
     const rootStatus: RunNodeStatus =
       assistant.status === "running" ? "running" : assistant.status === "error" || assistant.status === "cancelled" ? "failed" : "ok";
+    const mode: AgentMode = pair.user?.mode ?? assistant.mode ?? "agent";
+    const planBuild = pair.user?.planBuild;
+    const userLabel = planBuild ? `Build: ${planBuild.name ?? planBuild.path}` : clip(userText, 72);
     turns.push({
       turnId,
       user: {
         id: `${turnId}:user`,
         kind: "user",
-        label: clip(userText, 72),
+        label: userLabel,
         status: "idle",
         turnId,
         children: [],
         userText,
+        mode,
+        planBuild,
       },
       root: {
         id: `${turnId}:root`,
         kind: "root",
-        label: "Root agent",
+        label: planBuild ? "Plan build" : "Root agent",
         status: rootStatus,
         turnId,
         children: rootChildren,
+        mode,
+        planBuild,
       },
     });
   }

@@ -76,8 +76,11 @@ function OpenEditors() {
               title="Close"
               onClick={(e) => {
                 e.stopPropagation();
-                if (dirty && !confirm(`Discard unsaved changes to ${t.title}?`)) return;
-                closeTab(t.id);
+                if (!dirty) return closeTab(t.id);
+                void useApp
+                  .getState()
+                  .askConfirm({ title: "Discard unsaved changes?", body: `Unsaved changes to ${t.title} will be lost.`, confirm: "Discard", danger: true })
+                  .then((ok) => ok && closeTab(t.id));
               }}
             >
               {dirty ? <span className="h-2 w-2 rounded-full bg-ink group-hover:hidden" /> : null}
@@ -119,21 +122,9 @@ function Dir({
     call<DirEntry[]>("fs:readDir", { path }).then(setEntries, () => setEntries([]));
   }, [path, version]);
   if (!entries) return null;
-  const present = new Set(entries.map((e) => e.path));
-  const prefix = path ? `${path}/` : "";
-  const deleted: DirEntry[] = [];
-  for (const [file, code] of git) {
-    if (!code.includes("D")) continue;
-    const rest = prefix ? (file.startsWith(prefix) ? file.slice(prefix.length) : "") : file;
-    if (!rest || rest.includes("/") || present.has(file)) continue;
-    deleted.push({ name: rest, path: file, kind: "file" });
-  }
   return (
     <>
       {entries.map((e) => (
-        <Node key={e.path} entry={e} depth={depth} version={version} onCreate={onCreate} creating={creating} git={git} />
-      ))}
-      {deleted.map((e) => (
         <Node key={e.path} entry={e} depth={depth} version={version} onCreate={onCreate} creating={creating} git={git} />
       ))}
     </>
@@ -249,7 +240,12 @@ function Node({
           <MenuItem
             danger
             onClick={() => {
-              if (confirm(`Delete ${entry.path}?`)) void act(() => call("fs:delete", { path: entry.path }));
+              void useApp
+                .getState()
+                .askConfirm({ title: `Delete ${entry.name}?`, body: entry.path, confirm: "Delete", danger: true })
+                .then((ok) => {
+                  if (ok) void act(() => call("fs:delete", { path: entry.path }));
+                });
             }}
           >
             Delete

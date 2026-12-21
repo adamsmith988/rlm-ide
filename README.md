@@ -54,6 +54,32 @@ docs/               architecture, decisions, specs, legacy reference
 
 See [docs/architecture.md](docs/architecture.md) and [docs/DECISIONS.md](docs/DECISIONS.md).
 
+## Agent modes and the `.RLMcode` folder
+
+The composer offers five modes, enforced by the host (the prompt only explains them):
+
+| Mode | Tools | Notes |
+| --- | --- | --- |
+| Agent | full set, `spawn_agents` | default |
+| Plan | read tools + `plan.write` / `plan.ask` / `plan.ready` | writes `.RLMcode/plans/<name>.plan.md`; questions appear as a card; **Build** starts an Agent turn on the saved file |
+| Ask | read tools only | cells run read-only (no writes, no processes) |
+| Debug | full set + `debug.note` / `debug.wait_repro` | log in `.RLMcode/debug/<chat>.log`; pauses until you reproduce the problem |
+| Multitask | coordinator reads and delegates; sub-agents get the full set | `spawn_agents` only |
+
+Plan files open in a small visual editor (markdown stays the source of truth; Save writes it to disk). The open plan and the current chat can be copied into `.RLMcode/plans` and `.RLMcode/chats` from the editor header and the agent panel. Add `.RLMcode/` to `.gitignore` if the folder should stay out of version control. Canvases are not part of this release.
+
+### Build: parallel plan runs without conflicts
+
+Every chat has its own plan; the chat→plan mapping, runs and todo states live in the app database (`chat_plans`, `plan_runs`, `plan_run_todos`). **Build** starts a run from the plan file as saved on disk (an open tab with unsaved edits is saved first). The main agent splits the todos into waves and delegates each todo to a sub-agent:
+
+- `plan.claim(todo_id, files=[...])` takes a todo and leases its files in one database transaction. A folder (`src/`), a file, and its paired test or story file (`a.ts` / `a.test.ts`) count as the same unit, across all chats of the project. A refused claim names the holder.
+- File changes (`fs.write_file`, `fs.edit_file`, `fs.delete`, `fs.move`) are refused unless the calling agent holds the lease. Other chats cannot write into leased files either. `shell.run` is not checked.
+- `plan.complete(todo_id, note)` finishes a todo (or releases it back to `pending`); a sub-agent that ends without completing releases its claims.
+- The host alone writes the `status` lines of the plan file header (one writer per file, atomic replace); the database is the source of truth and the file follows it.
+- Sub-agents share an engine-wide limit; a sub-agent that waits for its own helpers hands its place back. Runs left over from a crash are cancelled at startup.
+
+A todo may list `files:` in the header; its claim must stay inside them.
+
 ## Develop
 
 Requirements: Node 22+, pnpm 10, Python 3.10+ (or run `pnpm fetch:python` to fetch the bundled runtime), and git.

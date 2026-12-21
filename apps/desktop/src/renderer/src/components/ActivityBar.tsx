@@ -33,14 +33,14 @@ export function ActivityBar({ edge = "left" }: { edge?: "left" | "right" }) {
         className={`activity-btn${on ? " activity-btn--on" : ""}`}
       >
         {on && <span className={`activity-btn__rail${edge === "right" ? " activity-btn__rail--right" : ""}`} aria-hidden />}
-        <Icon size={16} />
+        <Icon size={20} />
         {chip && <span className={`activity-btn__badge${badgeKind === "git" ? " activity-btn__badge--git" : ""}`}>{chip}</span>}
       </button>
     );
   };
   return (
     <nav
-      className={`activity-bar flex shrink-0 flex-col items-center gap-1 bg-bg py-1.5 ${edge === "right" ? "border-l border-line" : "border-r border-line"}`}
+      className={`activity-bar flex shrink-0 flex-col items-center bg-bg py-2 ${edge === "right" ? "border-l border-line" : "border-r border-line"}`}
       style={{ width: "var(--activity-w)" }}
       data-testid="activity-bar"
       data-edge={edge}

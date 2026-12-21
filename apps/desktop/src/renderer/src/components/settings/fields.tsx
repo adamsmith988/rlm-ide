@@ -96,21 +96,28 @@ export function menuFixedStyle(anchor: DOMRect, opts?: { minWidth?: number; maxW
   const maxH = Math.min(280, Math.floor(window.innerHeight * 0.5));
   const spaceBelow = window.innerHeight - anchor.bottom - gap;
   const openUp = spaceBelow < Math.min(160, maxH) && anchor.top > spaceBelow;
+  // Explicit px min/max — CSS `min-width: 100%` on position:fixed resolves against the viewport
+  // and (when larger than max-width) forces the panel to full-window width.
   const width = Math.min(Math.max(Math.round(anchor.width), minWidth), Math.min(maxWidth, window.innerWidth - 24));
   const left = Math.min(Math.max(8, Math.round(anchor.left)), window.innerWidth - width - 8);
+  const box: CSSProperties = {
+    position: "fixed",
+    left,
+    width,
+    minWidth: width,
+    maxWidth: width,
+    boxSizing: "border-box",
+    overflowX: "hidden",
+  };
   if (openUp) {
     return {
-      position: "fixed",
-      left,
-      width,
+      ...box,
       bottom: window.innerHeight - anchor.top + gap,
       maxHeight: Math.min(maxH, anchor.top - 8),
     };
   }
   return {
-    position: "fixed",
-    left,
-    width,
+    ...box,
     top: anchor.bottom + gap,
     maxHeight: Math.min(maxH, Math.max(120, spaceBelow - 8)),
   };

@@ -20,11 +20,15 @@ export interface TurnMeta {
     throughIdx: number;
   };
   model?: string;
+  /** How the agent worked in this turn. */
+  mode?: "agent" | "plan" | "ask" | "debug" | "multitask";
   feedback?: "up" | "down" | null;
   /** Compact list of cells/tool results this turn; fed to the summarizer, not shown as chat text. */
   workLog?: string;
   /** "wakeup" when the IDE started the turn from a scheduled wake-up instead of a user message. */
   origin?: "user" | "wakeup";
+  /** Present when this turn started from pressing Build on a plan. */
+  planBuild?: { path: string; name?: string };
 }
 
 export interface Checkpoint {

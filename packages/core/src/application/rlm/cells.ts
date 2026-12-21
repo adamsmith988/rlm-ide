@@ -25,6 +25,20 @@ export function unclosedCellAt(text: string): number {
   return rest.indexOf(OPEN);
 }
 
+const BARE_CALL_RE = /^\s*(?:(?:[a-zA-Z_]\w*\s*=\s*)|(?:print\s*\(\s*))?([a-zA-Z_]\w*\.[a-zA-Z_]\w*|spawn_agents)\s*\(/;
+
+/** Detects when a model wrote a tool call (e.g. `plan.write(...)`) as plain text or inside a non-`repl`
+ * fence so it did not execute. Returns the first matching tool name, or null. */
+export function findUnfencedToolCall(text: string, toolIds: ReadonlySet<string>, allowSpawn: boolean): string | null {
+  for (const line of text.split("\n")) {
+    const m = BARE_CALL_RE.exec(line);
+    if (!m) continue;
+    const name = m[1]!;
+    if (name === "spawn_agents" ? allowSpawn : toolIds.has(name)) return name;
+  }
+  return null;
+}
+
 /** Appended when a cell hits the time limit, so the model changes approach instead of retrying the same cell. */
 export function timeoutHint(limitSec: number): string {
   return [

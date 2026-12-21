@@ -18,6 +18,8 @@ export interface PythonKernelOptions {
   log: LoggerPort;
 }
 
+type KernelCreateOptions = { cwd: string; tools: ToolDescriptor[]; onHostRequest: HostRequestHandler; outputLimitChars: number; readOnly?: boolean; spawn?: boolean };
+
 type SandboxMode = "bwrap" | "landlock" | "jobobject" | "none";
 
 export class PythonKernelFactory implements KernelFactory {
@@ -56,7 +58,7 @@ export class PythonKernelFactory implements KernelFactory {
     return this.sandbox;
   }
 
-  async create(o: { cwd: string; tools: ToolDescriptor[]; onHostRequest: HostRequestHandler; outputLimitChars: number }): Promise<KernelSession> {
+  async create(o: KernelCreateOptions): Promise<KernelSession> {
     const k = new PythonKernel(this, o, this.opts);
     await k.start();
     return k;
@@ -84,12 +86,19 @@ class PythonKernel implements KernelSession {
   private waiters = new Map<string, () => void>();
   private cellSeq = 0;
   private currentCell: string | null = null;
+  /** Tools that block until the user answers; the cell time limit is suspended while one runs. */
+  private readonly waitingTools: ReadonlySet<string>;
+  private waitingNow = 0;
+  private rearm: (() => void) | null = null;
+  private cellTimer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(
     private readonly factory: PythonKernelFactory,
-    private readonly o: { cwd: string; tools: ToolDescriptor[]; onHostRequest: HostRequestHandler; outputLimitChars: number },
+    private readonly o: KernelCreateOptions,
     private readonly opts: PythonKernelOptions,
-  ) {}
+  ) {
+    this.waitingTools = new Set(o.tools.filter((t) => t.waitsForUser).map((t) => t.id));
+  }
 
   isAlive(): boolean {
     return this.alive;
@@ -121,6 +130,8 @@ class PythonKernel implements KernelSession {
       op: "bootstrap",
       output_limit: this.o.outputLimitChars,
       rewrite_guard: { min_lines: REWRITE_MIN_LINES, max_changed: REWRITE_MAX_CHANGED },
+      read_only: this.o.readOnly === true,
+      spawn: this.o.spawn !== false,
       tools: this.o.tools.map((t) => ({ id: t.id, params: Object.keys(t.parameters.properties ?? {}).sort((a, b) => Number((t.parameters.required ?? []).includes(b)) - Number((t.parameters.required ?? []).includes(a))), doc: toolDoc(t) })),
     });
     await boot;
@@ -176,10 +187,26 @@ class PythonKernel implements KernelSession {
     } else if (op === "host_request") {
       const id = String(msg.id);
       if (process.env.RLM_DEBUG_KERNEL) console.error("host_request", JSON.stringify(msg));
+      const pausing = msg.type === "tool" && this.waitingTools.has(String((msg.payload as Record<string, unknown> | undefined)?.tool_id ?? ""));
+      if (pausing) {
+        this.waitingNow++;
+        clearTimeout(this.cellTimer);
+      }
+      const resumed = () => {
+        if (!pausing) return;
+        this.waitingNow--;
+        if (this.waitingNow === 0) this.rearm?.();
+      };
       this.o
         .onHostRequest(String(msg.type), (msg.payload as Record<string, unknown>) ?? {})
-        .then((result) => this.send({ op: "host_response", id, ok: true, result }))
-        .catch((e: unknown) => this.send({ op: "host_response", id, ok: false, error: e instanceof Error ? e.message : String(e) }));
+        .then((result) => {
+          resumed();
+          this.send({ op: "host_response", id, ok: true, result });
+        })
+        .catch((e: unknown) => {
+          resumed();
+          this.send({ op: "host_response", id, ok: false, error: e instanceof Error ? e.message : String(e) });
+        });
     }
   }
 
@@ -189,20 +216,28 @@ class PythonKernel implements KernelSession {
     this.currentCell = id;
     const result = new Promise<CellResult>((resolve) => this.pending.set(id, { resolve, onOutput }));
     this.send({ op: "exec", id, code });
-    let timer: ReturnType<typeof setTimeout> | undefined;
     let timedOut = false;
     const timeout = new Promise<CellResult>((resolve) => {
-      timer = setTimeout(async () => {
+      const arm = () => {
+        clearTimeout(this.cellTimer);
+        this.cellTimer = setTimeout(fire, timeoutMs);
+      };
+      this.rearm = arm;
+      const fire = async () => {
+        // The cell is waiting for the user (a question card, a pause for reproduction): the limit starts over afterwards.
+        if (this.waitingNow > 0) return;
         timedOut = true;
         await this.interrupt();
         const p = this.pending.get(id);
         this.pending.delete(id);
         p?.resolve({ ok: false, stdout: "", stderr: "", result: "", error: `cell timed out after ${Math.round(timeoutMs / 1000)}s`, timedOut: true, interrupted: true });
         resolve({ ok: false, stdout: "", stderr: "", result: "", error: `cell timed out after ${Math.round(timeoutMs / 1000)}s`, timedOut: true, interrupted: true });
-      }, timeoutMs);
+      };
+      arm();
     });
     let r = await Promise.race([result, timeout]);
-    clearTimeout(timer);
+    clearTimeout(this.cellTimer);
+    this.rearm = null;
     this.currentCell = null;
     // The interrupt can settle the cell first (e.g. when the kernel had to be killed); it is still a timeout.
     if (timedOut && !r.timedOut) {

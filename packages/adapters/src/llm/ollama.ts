@@ -222,7 +222,10 @@ export class OllamaChat implements ChatModelPort {
         }
         touch();
         if (j.error) throw new Error(redactKey(j.error, this.cfg.apiKey));
-        if (j.message?.thinking) yield { type: "thinking", text: j.message.thinking };
+        if (j.message?.thinking) {
+          const clean = j.message.thinking.replace(/<\/?think>/g, "");
+          if (clean) yield { type: "thinking", text: clean };
+        }
         if (j.message?.content) for (const part of splitter.push(j.message.content)) yield part;
         if (j.done) yield { type: "usage", inputTokens: j.prompt_eval_count ?? 0, outputTokens: j.eval_count ?? 0 };
       }

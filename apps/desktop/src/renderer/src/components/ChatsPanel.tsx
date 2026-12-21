@@ -5,7 +5,7 @@ import { IPlus, ITrash } from "../ui/icons";
 import { PanelHeader } from "./Explorer";
 
 export function ChatsPanel() {
-  const { chats, chatId, selectChat, newChat, refreshChats, set, messages } = useApp();
+  const { chats, chatId, selectChat, newChat, refreshChats, deleteChat, askConfirm, set, messages } = useApp();
   const [editing, setEditing] = useState<string | null>(null);
   return (
     <div className="flex h-full flex-col">
@@ -56,12 +56,17 @@ export function ChatsPanel() {
               <button
                 className="opacity-0 group-hover:opacity-70 hover:!opacity-100"
                 title="Delete chat"
+                data-testid="chat-delete-btn"
                 onClick={async (e) => {
                   e.stopPropagation();
-                  if (!confirm(`Delete "${c.title}"?`)) return;
-                  await call("chat:delete", { chatId: c.id });
-                  if (on) await selectChat(null);
-                  await refreshChats();
+                  const ok = await askConfirm({
+                    title: `Delete "${c.title}"?`,
+                    body: "This removes the chat, its history, and its plan association.",
+                    confirm: "Delete",
+                    danger: true,
+                  });
+                  if (!ok) return;
+                  await deleteChat(c.id);
                 }}
               >
                 <ITrash size={14} />

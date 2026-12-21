@@ -2,7 +2,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { catalogBlock, loadProjectSkills, mergeSkills, parseSkillMarkdown, readSkillFile, userSkills } from "../src/skills";
+import { catalogBlock, loadProjectSkills, mergeSkills, parseSkillMarkdown, readSkillFile, skillTurnBlock, userSkills } from "../src/skills";
 
 describe("skill files", () => {
   const root = mkdtempSync(path.join(tmpdir(), "rlm-skills-"));
@@ -37,6 +37,14 @@ description: Write a dated receipt file
     expect(merged[0]?.source).toBe("project");
     expect(catalogBlock(merged)).toContain("/receipt (project)");
     expect(catalogBlock(merged)).toContain("format.md");
+    expect(catalogBlock(merged)).toContain("Run scripts the skill names with shell.run");
+    const quiet = catalogBlock(merged, { shell: false });
+    expect(quiet).not.toContain("Run scripts the skill names with shell.run");
+    expect(quiet).toContain("cannot run commands");
+    const loaded = skillTurnBlock(merged, { shell: false, names: ["receipt"] });
+    expect(loaded).toContain("loaded for this turn");
+    expect(loaded).toContain("Run scripts/stamp.py");
+    expect(loaded).not.toContain("Run scripts the skill names with shell.run");
   });
 
   afterAll(() => rmSync(root, { recursive: true, force: true }));

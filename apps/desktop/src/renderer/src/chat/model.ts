@@ -1,4 +1,4 @@
-import type { CheckpointInfo, RecalledMemory, ToolCallInfo, TurnEvent } from "@rlm/contracts";
+import type { AgentMode, CheckpointInfo, DebugWaitOutcome, PlanAnswer, PlanQuestion, RecalledMemory, ToolCallInfo, TurnEvent } from "@rlm/contracts";
 
 export type Block =
   | { kind: "text"; text: string }
@@ -6,6 +6,9 @@ export type Block =
   | { kind: "cell"; cellId: string; code: string; output: string; ok?: boolean; error?: string; durationMs?: number; agentPath: string[] }
   | { kind: "tool"; call: ToolCallInfo; ok?: boolean; result?: unknown; durationMs?: number; deduped?: boolean; agentPath: string[] }
   | { kind: "approval"; approvalId: string; call: ToolCallInfo; preview?: string; resolved?: boolean; approved?: boolean; skipped?: boolean }
+  | { kind: "question"; questionId: string; questions: PlanQuestion[]; resolved?: boolean; answers?: PlanAnswer[]; skipped?: boolean }
+  | { kind: "plan"; path: string; name: string; ready: boolean }
+  | { kind: "debug_wait"; waitId: string; message: string; resolved?: boolean; outcome?: DebugWaitOutcome; note?: string }
   | { kind: "compaction"; checkpoint: CheckpointInfo }
   | { kind: "memory"; items: RecalledMemory[]; offline: boolean }
   | { kind: "subagent"; agentId: string; parentPath: string[]; task: string; done?: boolean; ok?: boolean; result?: string; log?: string }
@@ -20,6 +23,10 @@ export interface UiMessage {
   role: "user" | "assistant";
   /** "wakeup": a user-role message the IDE wrote for a scheduled wake-up. */
   origin?: "user" | "wakeup";
+  /** Mode the turn ran in. */
+  mode?: AgentMode;
+  /** Present when this turn started from pressing Build on a plan card. */
+  planBuild?: { path: string; name?: string };
   text: string;
   status: "running" | "done" | "error" | "cancelled";
   blocks: Block[];
@@ -54,6 +61,7 @@ export function applyEvent(m: UiMessage, ev: TurnEvent): UiMessage {
   switch (ev.type) {
     case "turn_started":
       next.startedAt = ev.ts;
+      if (ev.mode) next.mode = ev.mode;
       break;
     case "status":
       if (last?.kind === "status") blocks[blocks.length - 1] = { kind: "status", text: ev.text };
@@ -123,6 +131,30 @@ export function applyEvent(m: UiMessage, ev: TurnEvent): UiMessage {
       if (i >= 0) blocks[i] = { ...(blocks[i] as Extract<Block, { kind: "approval" }>), resolved: true, approved: ev.approved, skipped: ev.skipped };
       break;
     }
+    case "plan_question":
+      blocks.push({ kind: "question", questionId: ev.questionId, questions: ev.questions });
+      break;
+    case "plan_answered": {
+      const i = findLast(blocks, (b) => b.kind === "question" && b.questionId === ev.questionId);
+      if (i >= 0) blocks[i] = { ...(blocks[i] as Extract<Block, { kind: "question" }>), resolved: true, answers: ev.answers, skipped: ev.skipped };
+      break;
+    }
+    case "plan_saved": {
+      // One card per plan file: later saves update it in place.
+      const i = findLast(blocks, (b) => b.kind === "plan" && b.path === ev.path);
+      const card: Block = { kind: "plan", path: ev.path, name: ev.name, ready: ev.ready };
+      if (i >= 0) blocks[i] = card;
+      else blocks.push(card);
+      break;
+    }
+    case "debug_wait":
+      blocks.push({ kind: "debug_wait", waitId: ev.waitId, message: ev.message });
+      break;
+    case "debug_resumed": {
+      const i = findLast(blocks, (b) => b.kind === "debug_wait" && b.waitId === ev.waitId);
+      if (i >= 0) blocks[i] = { ...(blocks[i] as Extract<Block, { kind: "debug_wait" }>), resolved: true, outcome: ev.outcome, note: ev.note };
+      break;
+    }
     case "compaction":
       blocks.push({ kind: "compaction", checkpoint: ev.checkpoint });
       break;
@@ -184,9 +216,15 @@ function resumedText(blocks: Block[]): number {
   return -1;
 }
 
-/** An approval nobody answered is skipped once the turn ends, and its buttons stay disabled. */
+/** An approval, question or pause nobody answered is skipped once the turn ends, and its buttons stay disabled. */
 export function settleApprovals(blocks: Block[]): Block[] {
-  return blocks.map((b) => (b.kind === "approval" && !b.resolved ? { ...b, resolved: true, approved: false, skipped: true } : b));
+  return blocks.map((b) => {
+    if ("resolved" in b && b.resolved) return b;
+    if (b.kind === "approval") return { ...b, resolved: true, approved: false, skipped: true };
+    if (b.kind === "question") return { ...b, resolved: true, skipped: true };
+    if (b.kind === "debug_wait") return { ...b, resolved: true, outcome: "skipped" as const };
+    return b;
+  });
 }
 
 function findLast<T>(arr: T[], pred: (x: T) => boolean): number {

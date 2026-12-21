@@ -25,8 +25,30 @@ export interface RecalledMemory {
   about?: "user" | "project";
 }
 
+/** How the agent works in a turn: `agent` does everything, the others narrow its tools and its instructions. */
+export type AgentMode = "agent" | "plan" | "ask" | "debug" | "multitask";
+export const AGENT_MODE_IDS: readonly AgentMode[] = ["agent", "plan", "ask", "debug", "multitask"];
+
+/** One question of `plan.ask`: pick options, or write free text when `allowFreeText`. */
+export interface PlanQuestion {
+  id: string;
+  text: string;
+  options: Array<{ id: string; label: string }>;
+  allowFreeText: boolean;
+  /** More than one option may be picked. */
+  multiple?: boolean;
+}
+
+export interface PlanAnswer {
+  questionId: string;
+  optionIds: string[];
+  text?: string;
+}
+
+export type DebugWaitOutcome = "reproduced" | "fixed" | "skipped";
+
 export type TurnEventBody =
-  | { type: "turn_started"; chatId: string; userText: string; model: string; origin?: "user" | "wakeup" }
+  | { type: "turn_started"; chatId: string; userText: string; model: string; origin?: "user" | "wakeup"; mode?: AgentMode; planBuild?: { path: string; name?: string } }
   | { type: "status"; text: string }
   /** The agent's failover chain moved to another model mid-turn; the turn keeps going. */
   | { type: "model_switch"; from: string; to: string; reason: string; resumed: boolean }
@@ -43,6 +65,18 @@ export type TurnEventBody =
   | { type: "tool_result"; callId: string; ok: boolean; result: unknown; durationMs: number; deduped?: boolean }
   | { type: "approval_request"; approvalId: string; call: ToolCallInfo; preview?: string }
   | { type: "approval_resolved"; approvalId: string; approved: boolean; skipped?: boolean }
+  /** Plan mode: the agent waits for the user's answers (like an approval). `answers` is set when resolved. */
+  | { type: "plan_question"; questionId: string; questions: PlanQuestion[] }
+  | { type: "plan_answered"; questionId: string; answers: PlanAnswer[]; skipped?: boolean }
+  /** The plan file was written or marked ready; the card offers Open and Build. */
+  | { type: "plan_saved"; path: string; name: string; ready: boolean }
+  /** Build: a todo changed state in the database (claimed by a sub-agent, completed, released). */
+  | { type: "plan_todo"; path: string; runId: string; todoId: string; status: "pending" | "in_progress" | "completed" | "cancelled"; agentId: string | null }
+  /** Build: the plan run started or ended. */
+  | { type: "plan_run"; path: string; runId: string; status: "running" | "done" | "error" | "cancelled" }
+  /** Debug mode: the agent paused so the user can reproduce the problem (or confirm the fix). */
+  | { type: "debug_wait"; waitId: string; message: string }
+  | { type: "debug_resumed"; waitId: string; outcome: DebugWaitOutcome; note?: string }
   | { type: "compaction"; checkpoint: CheckpointInfo }
   | { type: "memory_recalled"; items: RecalledMemory[]; offline: boolean }
   | { type: "subagent_started"; agentId: string; parentPath: string[]; task: string }

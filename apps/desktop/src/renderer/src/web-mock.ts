@@ -1,4 +1,5 @@
 import { defaultSettings, Settings, type Settings as SettingsT } from "@rlm/contracts";
+import { handle as handleChat, PREVIEW_DONE_REL, PREVIEW_DONE_TEXT, PREVIEW_MARKS_REL, PREVIEW_MARKS_TEXT, subscribe as subscribeTurns, UNHANDLED } from "./web-mock-chat";
 
 /** Stub Electron preload bridge so the React UI can run in a normal browser. */
 let settings: SettingsT = defaultSettings();
@@ -15,9 +16,23 @@ function deepMerge<T>(base: T, patch: unknown): T {
 }
 
 const MOCK_ROOT = "D:/RLM/web-preview-workspace";
+const DRAFT_PLAN = `${MOCK_ROOT}/.RLMcode/plans/draft.plan.md`;
+const DRAFT_PLAN_TEXT = `---
+name: Draft plan
+overview: A plan that is not ready yet.
+todos:
+  - id: one
+    content: Write the notes
+    status: pending
+---
+
+Body of the plan.
+`;
 
 window.rlm = {
   invoke: async (channel, payload) => {
+    const chat = handleChat(channel, payload);
+    if (chat !== UNHANDLED) return chat;
     switch (channel) {
       case "settings:get":
         return settings;
@@ -31,15 +46,29 @@ window.rlm = {
         return MOCK_ROOT;
       case "workspace:open":
         return { root: String((payload as { root?: string })?.root ?? MOCK_ROOT), name: "web-preview-workspace" };
-      case "fs:readDir":
+      case "fs:readDir": {
+        const dir = String((payload as { path?: string })?.path ?? "").replace(/\\/g, "/");
+        if (dir.endsWith("/.RLMcode/plans")) return [
+          { name: "done.plan.md", path: `${MOCK_ROOT}/${PREVIEW_DONE_REL}`, kind: "file" },
+          { name: "marks.plan.md", path: `${MOCK_ROOT}/${PREVIEW_MARKS_REL}`, kind: "file" },
+          { name: "draft.plan.md", path: DRAFT_PLAN, kind: "file" },
+        ];
+        if (dir.endsWith("/.RLMcode")) return [{ name: "plans", path: `${MOCK_ROOT}/.RLMcode/plans`, kind: "dir" }];
         return [
           { name: "README.md", path: `${MOCK_ROOT}/README.md`, kind: "file" },
+          { name: ".RLMcode", path: `${MOCK_ROOT}/.RLMcode`, kind: "dir" },
           { name: "src", path: `${MOCK_ROOT}/src`, kind: "dir" },
         ];
+      }
       case "fs:listFiles":
-        return [`${MOCK_ROOT}/README.md`, `${MOCK_ROOT}/src/main.ts`];
-      case "fs:readFile":
+        return [`${MOCK_ROOT}/README.md`, `${MOCK_ROOT}/src/main.ts`, DRAFT_PLAN];
+      case "fs:readFile": {
+        const file = String((payload as { path?: string })?.path ?? "").replace(/\\/g, "/");
+        if (file.endsWith("/done.plan.md")) return { content: PREVIEW_DONE_TEXT, binary: false };
+        if (file.endsWith("/marks.plan.md")) return { content: PREVIEW_MARKS_TEXT, binary: false };
+        if (file.endsWith(".plan.md")) return { content: DRAFT_PLAN_TEXT, binary: false };
         return { content: "# Web preview\nMock workspace for UI inspect.\n", binary: false };
+      }
       case "pty:profiles":
         return [
           { id: "powershell", label: "Windows PowerShell", path: "powershell.exe" },
@@ -51,6 +80,9 @@ window.rlm = {
       case "pty:resize":
       case "pty:kill":
         return true;
+      case "skills:list":
+      case "pinned:list":
+      case "memory:list":
       case "mcp:status":
         return [];
       case "mcp:activity":
@@ -125,7 +157,7 @@ window.rlm = {
         return null;
     }
   },
-  onTurnEvent: off,
+  onTurnEvent: subscribeTurns,
   onPtyData: off,
   onPtyExit: off,
   onFsChanged: off,

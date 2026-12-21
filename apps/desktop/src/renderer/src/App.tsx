@@ -17,6 +17,7 @@ import { MemoryScreen } from "./components/MemoryScreen";
 import { SettingsScreen } from "./components/settings/SettingsScreen";
 import { Palette } from "./components/Palette";
 import { Toasts } from "./components/Toasts";
+import { ConfirmDialog } from "./components/ConfirmDialog";
 import { BrowserPanel, useBrowserSync } from "./components/BrowserPanel";
 import { TeamScreen } from "./components/team/TeamScreen";
 import { HubScreen } from "./components/hub/HubScreen";
@@ -62,8 +63,20 @@ export function App() {
       api.window.onCloseAsk(() => {
         const a = useApp.getState();
         const dirty = a.tabs.filter((t) => t.kind === "file" && t.content !== t.saved);
-        if (dirty.length && !confirm(`You have ${dirty.length} unsaved file(s). Close anyway?`)) return;
-        api.window.closeOk();
+        if (!dirty.length) {
+          api.window.closeOk();
+          return;
+        }
+        void a
+          .askConfirm({
+            title: "Unsaved changes",
+            body: `You have ${dirty.length} unsaved file${dirty.length === 1 ? "" : "s"}. Close anyway?`,
+            confirm: "Close anyway",
+            danger: true,
+          })
+          .then((ok) => {
+            if (ok) api.window.closeOk();
+          });
       }),
     ];
     return () => offs.forEach((off) => off());
@@ -203,6 +216,7 @@ export function App() {
       )}
       <StatusBar />
       {s.palette && <Palette />}
+      <ConfirmDialog />
       <BugDialog />
       <Toasts />
     </div>

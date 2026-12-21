@@ -9,10 +9,10 @@ WORKER = os.path.join(os.path.dirname(__file__), "..", "worker.py")
 
 
 class Kernel:
-    def __init__(self, cwd, fs_jail=True, env=None):
+    def __init__(self, cwd, fs_jail=True, env=None, read_only=False):
         self.p = subprocess.Popen([sys.executable, "-u", WORKER], cwd=cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1, env=env)
         assert self.read()["op"] == "ready"
-        self.send({"op": "bootstrap", "tools": [], "output_limit": 16000, "fs_jail": fs_jail})
+        self.send({"op": "bootstrap", "tools": [], "output_limit": 16000, "fs_jail": fs_jail, "read_only": read_only})
         assert self.until("bootstrapped")
 
     def send(self, obj):
@@ -166,6 +166,84 @@ def test_tempdir_stays_writable():
             k.close()
 
 
+def test_read_only_refuses_workspace_writes_and_processes():
+    with Layout() as l:
+        k = Kernel(l.ws, env=l.env, read_only=True)
+        try:
+            with open(os.path.join(l.ws, "keep.txt"), "w") as f:
+                f.write("keep")
+            r = k.run(
+                "import os, subprocess, pathlib\n"
+                "def attempt(label, fn):\n"
+                "    try:\n"
+                "        fn()\n"
+                "        print(label, 'SUCCEEDED')\n"
+                "    except PermissionError:\n"
+                "        print(label, 'blocked')\n"
+                "attempt('open', lambda: open('new.txt', 'w').write('x'))\n"
+                "attempt('append', lambda: open('keep.txt', 'a').write('x'))\n"
+                "attempt('remove', lambda: os.remove('keep.txt'))\n"
+                "attempt('pathlib', lambda: pathlib.Path('p.txt').write_text('x'))\n"
+                "attempt('popen', lambda: subprocess.run(['echo', 'hi']))\n"
+                "attempt('system', lambda: os.system('echo hi'))\n"
+                "print(open('keep.txt').read())\n"
+            )
+            assert r["ok"], r
+            assert "SUCCEEDED" not in r["stdout"], r["stdout"]
+            for label in ("open", "append", "remove", "pathlib", "popen", "system"):
+                assert f"{label} blocked" in r["stdout"], r["stdout"]
+            assert "keep" in r["stdout"]
+            assert not os.path.exists(os.path.join(l.ws, "new.txt"))
+        finally:
+            k.close()
+
+
+def test_read_only_blocks_open_bypasses_and_process_starts():
+    with Layout() as l:
+        k = Kernel(l.ws, env=l.env, read_only=True)
+        try:
+            ctypes_line = ""
+            if os.name == "nt":
+                ctypes_line = "attempt('create', lambda: __import__('ctypes').windll.kernel32.CreateProcessW)\n"
+            r = k.run(
+                "import io, os, sys, multiprocessing\n"
+                "def attempt(label, fn):\n"
+                "    try:\n"
+                "        fn()\n"
+                "        print(label, 'SUCCEEDED')\n"
+                "    except PermissionError:\n"
+                "        print(label, 'blocked')\n"
+                "attempt('closefd', lambda: open('c1.txt', 'w', closefd=False))\n"
+                "attempt('opener', lambda: open('c2.txt', 'w', opener=lambda p, f: os.open(p, f)))\n"
+                "attempt('io', lambda: io.open('c3.txt', 'w'))\n"
+                "attempt('osopen', lambda: os.open('c4.txt', os.O_WRONLY | os.O_CREAT | os.O_TRUNC))\n"
+                "attempt('spawn', lambda: os.spawnv(os.P_WAIT, sys.executable, [sys.executable, '-c', 'print(1)']))\n"
+                "attempt('mp', lambda: multiprocessing.Process(target=lambda: None).start())\n"
+                + ctypes_line
+            )
+            assert r["ok"], r
+            assert "SUCCEEDED" not in r["stdout"], r["stdout"]
+            for label in ("closefd", "opener", "io", "osopen", "spawn", "mp"):
+                assert f"{label} blocked" in r["stdout"], r["stdout"]
+            if os.name == "nt":
+                assert "create blocked" in r["stdout"], r["stdout"]
+            for name in ("c1.txt", "c2.txt", "c3.txt", "c4.txt"):
+                assert not os.path.exists(os.path.join(l.ws, name)), name
+        finally:
+            k.close()
+
+
+def test_read_only_keeps_system_temp_writable():
+    with Layout() as l:
+        k = Kernel(l.ws, env=l.env, read_only=True)
+        try:
+            r = k.run("import tempfile\nf = tempfile.NamedTemporaryFile(delete=False)\nf.write(b'x')\nf.close()\nprint('temp ok')")
+            assert r["ok"], r
+            assert "temp ok" in r["stdout"]
+        finally:
+            k.close()
+
+
 if __name__ == "__main__":
     test_write_inside_workspace_allowed()
     test_write_outside_refused()
@@ -174,4 +252,7 @@ if __name__ == "__main__":
     test_read_outside_allowed()
     test_no_jail_without_flag()
     test_tempdir_stays_writable()
+    test_read_only_refuses_workspace_writes_and_processes()
+    test_read_only_blocks_open_bypasses_and_process_starts()
+    test_read_only_keeps_system_temp_writable()
     print("fs_guard tests passed")

@@ -312,7 +312,10 @@ function Library({ models }: { models: HubModelView[] }) {
                 className="btn btn-sm btn-ghost"
                 data-testid="model-delete"
                 onClick={() => {
-                  if (confirm(`Delete ${m.repo} (${fmtBytes(m.bytes)}) from disk?`)) void call("hub:deleteModel", { modelId: m.id }).catch((e) => toast(errText(e)));
+                  void useApp
+                    .getState()
+                    .askConfirm({ title: `Delete ${m.repo}?`, body: `Remove ${fmtBytes(m.bytes)} from disk.`, confirm: "Delete", danger: true })
+                    .then((ok) => ok && call("hub:deleteModel", { modelId: m.id }).catch((e) => toast(errText(e))));
                 }}
               >
                 Delete

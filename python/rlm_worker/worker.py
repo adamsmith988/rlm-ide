@@ -34,6 +34,7 @@ import traceback
 import types
 from typing import Any, Dict, List, Optional
 
+from fs_guard import REAL_OPEN, FsGuard
 from rewrite_guard import RewriteGuard
 
 _REAL_STDOUT = sys.__stdout__
@@ -142,10 +143,15 @@ class Kernel:
         self.ns: Dict[str, Any] = {}
         self.busy = False
         self.guard: Optional[RewriteGuard] = None
+        # Workspace jail; read-only for Ask / Plan / Multitask coordinator.
+        self.fs: Optional[FsGuard] = None
+        self.spawn_enabled = True
 
     def build_namespace(self) -> None:
         ns: Dict[str, Any] = {"__name__": "__main__", "ToolError": ToolError}
-        if self.guard:
+        if self.fs:
+            ns["open"] = self.fs.wrap_open(self.guard.open if self.guard else REAL_OPEN)
+        elif self.guard:
             ns["open"] = self.guard.open
         host = self.host
         groups: Dict[str, types.ModuleType] = {}
@@ -186,7 +192,7 @@ class Kernel:
         self._tool_modules = set(groups)
 
         def spawn_agents(tasks: List[str], tool_ids: Optional[List[str]] = None) -> List[str]:
-            """Run read-only sub-agents in parallel; returns their final answers in order."""
+            """Run sub-agents in parallel; returns their final answers in order."""
             if isinstance(tasks, str):
                 tasks = [tasks]
             res = host.request("spawn", {"tasks": [str(x) for x in tasks], "tool_ids": tool_ids})
@@ -194,7 +200,8 @@ class Kernel:
                 raise ToolError(str(res.get("error")))
             return res.get("result") if isinstance(res, dict) and "result" in res else res
 
-        ns["spawn_agents"] = spawn_agents
+        if self.spawn_enabled:
+            ns["spawn_agents"] = spawn_agents
         self.ns = ns
 
     def execute(self, cell_id: str, code: str) -> None:
@@ -208,6 +215,8 @@ class Kernel:
         self.busy = True
         if self.guard:
             self.guard.install()
+        if self.fs:
+            self.fs.install()
         try:
             tree = ast.parse(code, mode="exec")
             last_expr = None
@@ -233,6 +242,8 @@ class Kernel:
             error = _clip("Traceback (most recent call last):\n" + "".join(lines), 6000)
         finally:
             self.busy = False
+            if self.fs:
+                self.fs.uninstall()
             refused = self.guard.uninstall() if self.guard else None
             if refused and (error is None or refused not in error):
                 error = f"PermissionError: {refused}" if error is None else f"{error}\n{refused}"
@@ -356,6 +367,9 @@ def main() -> None:
                 rg = msg.get("rewrite_guard")
                 if rg:
                     kernel.guard = RewriteGuard(os.getcwd(), int(rg["min_lines"]), float(rg["max_changed"]), builtins.open)
+                if msg.get("read_only") or msg.get("fs_jail"):
+                    kernel.fs = FsGuard(os.getcwd(), read_only=bool(msg.get("read_only")))
+                kernel.spawn_enabled = msg.get("spawn") is not False
                 kernel.build_namespace()
                 emit({"op": "bootstrapped"})
             elif op == "exec":

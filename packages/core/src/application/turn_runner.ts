@@ -1,4 +1,4 @@
-import { TERMINAL_EVENT_TYPES, type TurnEvent, type TurnEventBody, type ToolCallInfo } from "@rlm/contracts";
+import { TERMINAL_EVENT_TYPES, type DebugWaitOutcome, type PlanAnswer, type PlanQuestion, type TurnEvent, type TurnEventBody, type ToolCallInfo } from "@rlm/contracts";
 import type { ApprovalRequester } from "./tool_executor";
 import { newId } from "./memory_service";
 
@@ -21,11 +21,23 @@ interface PendingApproval {
   resolve: (d: { approved: boolean; remember: "once" | "session" | "workspace" }) => void;
 }
 
+interface PendingQuestion {
+  turnId: string;
+  resolve: (answers: PlanAnswer[] | null) => void;
+}
+
+interface PendingWait {
+  turnId: string;
+  resolve: (r: { outcome: DebugWaitOutcome; note?: string }) => void;
+}
+
 /** Turns run as background tasks that outlive any UI subscription. Only `stop` cancels. */
 export class TurnRunner implements ApprovalRequester {
   private readonly turns = new Map<string, TurnState>();
   private readonly activeByChat = new Map<string, string>();
   private readonly approvals = new Map<string, PendingApproval>();
+  private readonly questions = new Map<string, PendingQuestion>();
+  private readonly waits = new Map<string, PendingWait>();
 
   constructor(private readonly broadcast: (ev: TurnEvent) => void) {}
 
@@ -86,6 +98,18 @@ export class TurnRunner implements ApprovalRequester {
         this.approvals.delete(id);
       }
     }
+    for (const [id, p] of this.questions) {
+      if (p.turnId === st.turnId) {
+        p.resolve(null);
+        this.questions.delete(id);
+      }
+    }
+    for (const [id, p] of this.waits) {
+      if (p.turnId === st.turnId) {
+        p.resolve({ outcome: "skipped" });
+        this.waits.delete(id);
+      }
+    }
     setTimeout(() => this.turns.delete(st.turnId), FINISHED_RETENTION_MS).unref?.();
   }
 
@@ -140,6 +164,74 @@ export class TurnRunner implements ApprovalRequester {
     if (!p) return false;
     this.approvals.delete(approvalId);
     p.resolve({ approved, remember });
+    return true;
+  }
+
+  /** Plan mode: shows a question card and waits for the user. Resolves with null when the turn stops first. */
+  askQuestions(turnId: string, questions: PlanQuestion[], signal: AbortSignal): Promise<PlanAnswer[] | null> {
+    const questionId = newId("pq");
+    return new Promise((resolve) => {
+      const onAbort = () => {
+        if (!this.questions.delete(questionId)) return;
+        this.emit(turnId, { type: "plan_answered", questionId, answers: [], skipped: true });
+        resolve(null);
+      };
+      if (signal.aborted) return onAbort();
+      signal.addEventListener("abort", onAbort, { once: true });
+      this.questions.set(questionId, {
+        turnId,
+        resolve: (answers) => {
+          signal.removeEventListener("abort", onAbort);
+          if (answers) this.emit(turnId, { type: "plan_answered", questionId, answers });
+          resolve(answers);
+        },
+      });
+      this.emit(turnId, { type: "plan_question", questionId, questions });
+    });
+  }
+
+  /** True when the pending item belongs to a turn of `chatId` (or no chat is named, as in tests). */
+  private ownedBy(turnId: string, chatId?: string): boolean {
+    return chatId === undefined || this.turns.get(turnId)?.chatId === chatId;
+  }
+
+  /** `chatId` binds the answer to the chat that asked: an id from another chat is refused, so two chats with open questions never mix. */
+  resolveQuestion(questionId: string, answers: PlanAnswer[], chatId?: string): boolean {
+    const p = this.questions.get(questionId);
+    if (!p || !this.ownedBy(p.turnId, chatId)) return false;
+    this.questions.delete(questionId);
+    p.resolve(answers);
+    return true;
+  }
+
+  /** Debug mode: pauses the turn until the user reproduced the problem (or confirmed the fix). */
+  waitForUser(turnId: string, message: string, signal: AbortSignal): Promise<{ outcome: DebugWaitOutcome; note?: string }> {
+    const waitId = newId("dw");
+    return new Promise((resolve) => {
+      const onAbort = () => {
+        if (!this.waits.delete(waitId)) return;
+        this.emit(turnId, { type: "debug_resumed", waitId, outcome: "skipped" });
+        resolve({ outcome: "skipped" });
+      };
+      if (signal.aborted) return onAbort();
+      signal.addEventListener("abort", onAbort, { once: true });
+      this.waits.set(waitId, {
+        turnId,
+        resolve: (r) => {
+          signal.removeEventListener("abort", onAbort);
+          this.emit(turnId, { type: "debug_resumed", waitId, outcome: r.outcome, note: r.note });
+          resolve(r);
+        },
+      });
+      this.emit(turnId, { type: "debug_wait", waitId, message });
+    });
+  }
+
+  resolveWait(waitId: string, outcome: DebugWaitOutcome, note?: string, chatId?: string): boolean {
+    const p = this.waits.get(waitId);
+    if (!p || !this.ownedBy(p.turnId, chatId)) return false;
+    this.waits.delete(waitId);
+    p.resolve({ outcome, note });
     return true;
   }
 }

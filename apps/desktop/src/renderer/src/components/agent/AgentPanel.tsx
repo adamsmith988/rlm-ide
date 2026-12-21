@@ -1,15 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { agentPickerModels } from "@rlm/contracts";
-import { call } from "../../api";
+import { call, errText } from "../../api";
 import { selectAgentModel } from "../../models";
 import type { UiMessage } from "../../chat/model";
-import { useApp } from "../../store";
-import { ICopy, IDown, IDownload, IPlus, IUp } from "../../ui/icons";
+import { baseName, useApp } from "../../store";
+import { ICopy, IDown, IDownload, IFolder, IPlus, IUp } from "../../ui/icons";
 import { PersonHeadphones } from "../../ui/LineArt";
 import { Markdown } from "../../ui/Markdown";
 import { BlockView, presentBlocks, SubAgent } from "./Blocks";
-import { Composer } from "./Composer";
+import { Composer, MODES } from "./Composer";
 import { ContextMeter } from "./ContextMeter";
+import { PlanCard } from "./ModeCards";
 import { PinnedCard } from "./PinnedCard";
 import { TaskCard } from "./TaskCard";
 
@@ -82,6 +83,10 @@ export function AgentPanel() {
 
   const chatModels = settings ? agentPickerModels(settings) : [];
   const subs = messages.flatMap((m) => m.blocks.filter((b) => b.kind === "subagent"));
+  const planCardPaths = useMemo(
+    () => new Set(messages.flatMap((m) => m.blocks.filter((b): b is Extract<UiMessage["blocks"][number], { kind: "plan" }> => b.kind === "plan").map((b) => b.path))),
+    [messages],
+  );
   const [subId, setSubId] = useState<string | null>(null);
   const openSub = subs.find((s) => s.agentId === subId) ?? null;
   const saveChat = async (kind: "md" | "json") => {
@@ -96,6 +101,22 @@ export function AgentPanel() {
       URL.revokeObjectURL(a.href);
     } catch (e) {
       useApp.getState().toast(String(e), "error");
+    }
+  };
+  const copyChat = async () => {
+    if (!chatId) return;
+    const ok = await useApp.getState().askConfirm({
+      title: "Copy this chat into the project?",
+      body: "The full conversation, including any keys pasted into the chat, will be written inside the repository.",
+      confirm: "Copy into project",
+    });
+    if (!ok) return;
+    try {
+      const r = await call<{ path: string }>("rlmcode:copyChat", { chatId });
+      useApp.getState().toast(`Saved to ${r.path}`);
+      useApp.setState({ treeVersion: useApp.getState().treeVersion + 1 });
+    } catch (e) {
+      useApp.getState().toast(errText(e), "error");
     }
   };
   return (
@@ -119,6 +140,9 @@ export function AgentPanel() {
         </button>
         <button className="iconbtn" title="Backup this chat as JSON" disabled={!chatId} onClick={() => void saveChat("json")}>
           <ICopy size={14} />
+        </button>
+        <button className="iconbtn" title="Copy this chat into .RLMcode/chats" disabled={!chatId || !workspace} data-testid="chat-copy-rlmcode" onClick={() => void copyChat()}>
+          <IFolder size={14} />
         </button>
         <button className="iconbtn" title="New chat (Ctrl+Shift+N)" onClick={() => void newChat()}>
           <IPlus size={15} />
@@ -152,7 +176,13 @@ export function AgentPanel() {
         {messages.length === 0 ? (
           <Empty disabled={!workspace} />
         ) : (
-          messages.map((m) => (m.role === "user" ? <UserMsg key={m.id} m={m} /> : <AssistantMsg key={m.id} m={m} onOpenSub={setSubId} />))
+          messages.map((m) =>
+            m.role === "user" ? (
+              <UserMsg key={m.id} m={m} hasPlanCard={!!(m.planBuild && planCardPaths.has(m.planBuild.path))} />
+            ) : (
+              <AssistantMsg key={m.id} m={m} onOpenSub={setSubId} />
+            ),
+          )
         )}
       </div>
       <div className="shrink-0 px-3 pb-3">
@@ -188,8 +218,16 @@ function Empty({ disabled }: { disabled: boolean }) {
 
 const ATTACHED_RE = /\n\n(\*\*(?:Browser screenshot|Referenced element|Attached image|Attached file)\*\*[\s\S]*)$/;
 
-function UserMsg({ m }: { m: UiMessage }) {
+function UserMsg({ m, hasPlanCard }: { m: UiMessage; hasPlanCard: boolean }) {
   const toast = useApp((s) => s.toast);
+  if (m.planBuild) {
+    if (hasPlanCard) return null;
+    return (
+      <div className="mt-4 fade-in" data-testid="plan-build-card">
+        <PlanCard b={{ kind: "plan", path: m.planBuild.path, name: m.planBuild.name ?? baseName(m.planBuild.path), ready: true }} />
+      </div>
+    );
+  }
   if (m.origin === "wakeup") {
     const note = /Your note for this wake-up: (.*)/.exec(m.text)?.[1] ?? "";
     return (
@@ -205,17 +243,25 @@ function UserMsg({ m }: { m: UiMessage }) {
   const body = split ? m.text.slice(0, split.index) : m.text;
   const skill = /^\*\*Skill: ([\w.-]+)\.\*\*[^\n]*\n\n/.exec(body);
   const afterSkill = skill ? body.slice(skill[0].length) : body;
-  const mode = /^\*\*Mode: (Plan|Debug|Multitask|Ask)\.\*\*[^\n]*\n\n/.exec(afterSkill);
-  const typed = mode ? afterSkill.slice(mode[0].length) : afterSkill;
+  // Older chats carry the mode as a text preface; new messages carry it as a field.
+  const legacy = /^\*\*Mode: (Plan|Debug|Multitask|Ask)\.\*\*[^\n]*\n\n/.exec(afterSkill);
+  const typed = legacy ? afterSkill.slice(legacy[0].length) : afterSkill;
+  const modeId = m.mode ?? (legacy ? (legacy[1]!.toLowerCase() as UiMessage["mode"]) : "agent");
+  const modeInfo = MODES.find((x) => x.id === modeId) ?? MODES[0]!;
+  const ModeIcon = modeInfo.Icon;
   return (
-    <div className="mt-4 flex flex-col items-end gap-1.5 fade-in">
+    <div className="mt-4 flex flex-col items-end gap-1 fade-in" data-mode={modeInfo.id}>
+      <div className="flex items-center gap-1.5 px-1 text-[10.5px] font-semibold uppercase tracking-[0.07em]" style={{ color: modeInfo.color }} data-testid="user-mode-badge">
+        <ModeIcon size={11} />
+        <span>{modeInfo.label}</span>
+        {skill && <span className="text-faint">· {skill[1]}</span>}
+      </div>
       <div className="group relative max-w-[88%]">
-        <div className="selectable whitespace-pre-wrap rounded-[18px] rounded-br-[6px] bg-ink px-4 py-2.5 text-[13px] text-bg">
-          {(skill || mode) && (
-            <div className="mb-1 text-[10px] font-semibold uppercase tracking-[0.08em] opacity-70">
-              {[skill?.[1], mode?.[1]].filter(Boolean).join(" · ")}
-            </div>
-          )}
+        <div
+          className="selectable whitespace-pre-wrap rounded-[18px] rounded-br-[6px] bg-ink px-4 py-2.5 text-[13px] text-bg"
+          style={{ border: `1.5px solid ${modeInfo.color}`, boxShadow: `0 0 0 1px color-mix(in srgb, ${modeInfo.color} 28%, transparent)` }}
+          dir="auto"
+        >
           {typed}
         </div>
         <button
@@ -251,11 +297,15 @@ function LiveActivity({ m }: { m: UiMessage }) {
   const runningCell = last?.kind === "cell" && last.ok === undefined;
   const runningTool = [...m.blocks].reverse().find((b) => b.kind === "tool" && b.ok === undefined) as Extract<UiMessage["blocks"][number], { kind: "tool" }> | undefined;
   const waitingApproval = m.blocks.some((b) => b.kind === "approval" && !b.resolved);
+  const waitingQuestion = m.blocks.some((b) => b.kind === "question" && !b.resolved);
+  const waitingRepro = m.blocks.some((b) => b.kind === "debug_wait" && !b.resolved);
   const p = m.progress;
   const secs = (from?: number) => (from ? `${Math.max(0, Math.round((now - from) / 1000))}s` : "");
   let label: string;
   let detail = "";
   if (waitingApproval) label = "Waiting for your approval";
+  else if (waitingQuestion) label = "Waiting for your answers";
+  else if (waitingRepro) label = "Waiting for you to reproduce the problem";
   else if (runningTool) {
     label = `Running ${runningTool.call.toolId}`;
   } else if (runningCell) label = "Running code";
@@ -263,7 +313,7 @@ function LiveActivity({ m }: { m: UiMessage }) {
     label = PHASE_LABEL[p.phase];
     detail = p.phase === "waiting" ? "" : `${p.outputTokens.toLocaleString()} tokens · ${p.tokPerSec} tok/s`;
   } else label = "Starting";
-  const quiet = p && !runningCell && !runningTool && !waitingApproval && now - p.ts > 20000;
+  const quiet = p && !runningCell && !runningTool && !waitingApproval && !waitingQuestion && !waitingRepro && now - p.ts > 20000;
   return (
     <div className="flex flex-col gap-1.5" data-testid="live-activity">
       {m.draft && (
@@ -354,6 +404,7 @@ function SubComposer({ agent, disabled }: { agent: Extract<UiMessage["blocks"][n
     void send(
       `Continue with the sub-agent and finish its task. Do not start a different job.\n\nSub-agent task:\n${agent.task}\n\n${agent.result ? `What it has done so far:\n${agent.result}\n\n` : ""}The user says:\n${t}`,
       [],
+      "agent",
     );
   };
   return (

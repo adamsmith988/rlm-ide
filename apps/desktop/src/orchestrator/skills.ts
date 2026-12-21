@@ -1,5 +1,5 @@
 import type { SkillConfig } from "@rlm/contracts";
-import { catalogBlock, loadProjectSkills, mergeSkills, readSkillFile, userSkills, type LoadedSkill } from "@rlm/adapters";
+import { loadProjectSkills, mergeSkills, readSkillFile, skillTurnBlock, userSkills, type LoadedSkill } from "@rlm/adapters";
 
 /** Merges Settings skills with `.rlm/skills` in the open project. */
 export class SkillHub {
@@ -15,8 +15,8 @@ export class SkillHub {
     return this.items.map((s) => ({ name: s.name, description: s.description, source: s.source, files: s.files }));
   }
 
-  catalog(): string {
-    return catalogBlock(this.items);
+  block(opts: { shell: boolean; names?: readonly string[] }): string {
+    return skillTurnBlock(this.items, opts);
   }
 
   read(name: string): { name: string; description: string; source: LoadedSkill["source"]; body: string; files: string[] } {

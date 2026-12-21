@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { TurnEvent } from "./events";
+import type { AgentMode, TurnEvent } from "./events";
 import type { Settings } from "./settings";
 import type { LocalModelStatus } from "./models";
 import { HubDeployRequest, type HubStateView } from "./hub";
@@ -74,7 +74,27 @@ export const IpcSchemas = {
       })
       .default({}),
     toolGroups: z.array(z.string()).optional(),
+    /** How the agent works this turn (Agent, Plan, Ask, Debug, Multitask). */
+    mode: z.enum(["agent", "plan", "ask", "debug", "multitask"]).default("agent"),
+    /** Skills the user attached. The host loads their bodies; the model does not have to call skills.read first. */
+    skills: z.array(z.string().min(1).max(80)).max(8).optional(),
   }),
+  /** Answers to a `plan_question` event; the waiting `plan.ask` call returns them to the agent. */
+  "chat:answer": z.object({
+    chatId: z.string(),
+    questionId: z.string(),
+    answers: z.array(z.object({ questionId: z.string(), optionIds: z.array(z.string()).default([]), text: z.string().max(20000).optional() })).max(50),
+  }),
+  /** Continues a Debug turn paused in `debug.wait_repro`. */
+  "chat:debugContinue": z.object({ chatId: z.string(), waitId: z.string(), outcome: z.enum(["reproduced", "fixed", "skipped"]), note: z.string().max(20000).optional() }),
+  /** The plan file of a chat (path relative to the project), or null. */
+  "plan:get": z.object({ chatId: z.string() }),
+  /** Starts an Agent turn that implements the chat's plan from the file on disk. */
+  "plan:build": z.object({ chatId: z.string(), path: z.string().optional() }),
+  /** Copies a plan file into `.RLMcode/plans/` (no-op when it is already there). */
+  "rlmcode:copyPlan": z.object({ path: z.string().min(1) }),
+  /** Writes the chat as markdown to `.RLMcode/chats/`. */
+  "rlmcode:copyChat": z.object({ chatId: z.string().min(1) }),
   "chat:stop": z.object({ turnId: z.string() }),
   "chat:subscribe": z.object({ turnId: z.string(), lastSeq: z.number().int().default(-1) }),
   "chat:activeTurn": z.object({ chatId: z.string() }),
@@ -251,6 +271,10 @@ export interface StoredMessage {
   feedback?: "up" | "down" | null;
   /** User-role messages the IDE wrote itself (scheduled wake-ups). */
   origin?: "user" | "wakeup";
+  /** Mode the turn ran in. */
+  mode?: AgentMode;
+  /** Set when this turn started from pressing Build on a plan card. */
+  planBuild?: { path: string; name?: string };
 }
 
 export interface TaskBoardView {
