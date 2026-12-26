@@ -17,9 +17,9 @@ Download the AppImage, the `.deb` or the Windows installer from
 [Releases](https://github.com/adamsmith988/rlm-ide/releases).
 
 ```bash
-chmod +x RLM-IDE-0.2.0.AppImage && ./RLM-IDE-0.2.0.AppImage
+chmod +x RLM-IDE-0.2.1.AppImage && ./RLM-IDE-0.2.1.AppImage
 # or
-sudo apt install ./rlm-ide_0.2.0_amd64.deb
+sudo apt install ./rlm-ide_0.2.1_amd64.deb
 ```
 
 The same package includes a headless CLI (`rlm` after the `.deb` install, or `AppImage --cli`). It is the IDE without a window: every desktop IPC channel is a command.
