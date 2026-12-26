@@ -19,6 +19,8 @@ import { SecretStore, SettingsStore } from "./settings_store";
 import { canonicalFolder, FolderLocks, folderFromArgv, secondarySessionDir } from "./instance";
 import { TeamManager } from "./team_manager";
 import { HubService, OmniRouteService } from "@rlm/hub";
+import { parseCliMode } from "./cli_argv";
+import { runCli } from "./cli";
 
 // Renderer was OOMing (white empty window) under Soft/Mist + workbench; give V8 more headroom.
 app.commandLine.appendSwitch("js-flags", "--max-old-space-size=8192");
@@ -75,6 +77,7 @@ const pty = new PtyService(
 let status: Record<string, unknown> = { memory: "online", kernel: "idle", model: "", contextLength: null };
 let manifest: ModelManifest = {};
 const argvFolder = folderFromArgv(process.argv, process.cwd(), app.getAppPath());
+const cliMode = parseCliMode(process.argv, process.execPath);
 let autoOpen: string | null = process.env.RLM_OPEN_WORKSPACE || argvFolder;
 const downloads = new Map<string, AbortController>();
 const preview = new PreviewService(path.join(app.getPath("userData"), "attachments"));
@@ -119,6 +122,7 @@ function needWorkspace(): string {
   return root;
 }
 
+const orchListeners = new Set<(e: OrchestratorEvent) => void>();
 const orch = new OrchestratorHost((e: OrchestratorEvent) => {
   if (e.kind === "turn-event") send("turn:event", e.ev);
   else if (e.kind === "task-board") send("task:board", e.board);
@@ -145,6 +149,7 @@ const orch = new OrchestratorHost((e: OrchestratorEvent) => {
       (err: unknown) => reply(false, null, err instanceof Error ? err.message : String(err)),
     );
   }
+  for (const l of orchListeners) l(e);
 });
 
 const inference = new InferenceHost(
@@ -798,6 +803,12 @@ app.whenReady().then(async () => {
     keys: { ...secrets.all(), ...mcpHeaderBundle() },
     recoverTurns: primary,
   });
+  await Promise.race([
+    orch.waitReady(),
+    new Promise<never>((_, reject) => {
+      setTimeout(() => reject(new Error("orchestrator did not start")), 30_000);
+    }),
+  ]);
   let devices = JSON.stringify([settings.get().local.preferredDevice, settings.get().local.cpuThreads]);
   settings.onChange((s) => {
     const now = JSON.stringify([s.local.preferredDevice, s.local.cpuThreads]);
@@ -811,10 +822,33 @@ app.whenReady().then(async () => {
     send("settings", settingsForUi(s));
   });
   settings.watch();
-  createWindow();
   void team.boot({ host: primary });
   void hub.boot({ follower: !primary }).catch((e: unknown) => console.warn(`[hub] boot failed: ${String(e)}`));
   void omniroute.boot().catch((e: unknown) => console.warn(`[omniroute] boot failed: ${String(e)}`));
+  if (cliMode.kind === "cli") {
+    try {
+      const code = await runCli(
+        {
+          version: app.getVersion(),
+          cwd: process.cwd(),
+          invoke: (channel, payload) => handle(channel, payload),
+          onOrchEvent: (cb) => {
+            orchListeners.add(cb);
+            return () => orchListeners.delete(cb);
+          },
+        },
+        cliMode.args,
+      );
+      stopServices();
+      app.exit(code);
+    } catch (e) {
+      process.stderr.write(`${e instanceof Error ? e.message : String(e)}\n`);
+      stopServices();
+      app.exit(1);
+    }
+    return;
+  }
+  createWindow();
   if (app.isPackaged && settings.get().autoUpdate) {
     import("electron-updater")
       .then(({ autoUpdater }) => {
@@ -841,6 +875,7 @@ function stopServices(): void {
 // Closing the window stops the orchestrator and services, so the app quits on macOS too rather than staying in the
 // dock with nothing behind a new window.
 app.on("window-all-closed", () => {
+  if (cliMode.kind === "cli") return;
   stopServices();
   app.quit();
 });

@@ -1,0 +1,12 @@
+#!/bin/sh
+# Same binary as the desktop app; --cli is the headless entry (parseCliMode in main).
+set -e
+HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+if [ -x "$HERE/rlm-ide" ]; then
+  exec "$HERE/rlm-ide" --cli "$@"
+fi
+if [ -x "$HERE/RLM IDE" ]; then
+  exec "$HERE/RLM IDE" --cli "$@"
+fi
+echo "rlm: packaged rlm-ide binary not found next to $0" >&2
+exit 127

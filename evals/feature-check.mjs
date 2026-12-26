@@ -118,8 +118,9 @@ const settings = {
 };
 process.env.RLM_API_KEY = "sk-feature-check";
 process.env.RLM_API_PROVIDER = "eval-api";
+const exe = process.argv.includes("--exe") ? process.argv[process.argv.indexOf("--exe") + 1] : null;
 
-const app = new IdeApp({ userData: path.join(dir, "userdata"), workspace: ws, settings, logFile: path.join(dir, "app.log") });
+const app = new IdeApp({ userData: path.join(dir, "userdata"), workspace: ws, settings, logFile: path.join(dir, "app.log"), exe });
 
 async function waitFor(fn, timeoutMs = 20000, every = 300) {
   const until = Date.now() + timeoutMs;

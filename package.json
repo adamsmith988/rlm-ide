@@ -20,6 +20,7 @@
     "lint": "eslint .",
     "fetch:models": "node scripts/fetch-models.mjs",
     "fetch:python": "node scripts/fetch-python.mjs",
+    "cli": "pnpm --filter @rlm/desktop cli",
     "dist:linux": "pnpm --filter @rlm/desktop dist:linux",
     "dist:win": "pnpm --filter @rlm/desktop dist:win",
     "eval": "pnpm --filter @rlm/evals run eval"

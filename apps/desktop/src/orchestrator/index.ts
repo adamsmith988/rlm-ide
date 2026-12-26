@@ -635,7 +635,11 @@ parent.on("message", (e) => {
   try {
     switch (m.kind) {
       case "init":
-        init(m.init as Record<string, unknown>);
+        try {
+          init(m.init as Record<string, unknown>);
+        } finally {
+          post({ kind: "ready" });
+        }
         break;
       case "settings":
         settings = Settings.parse(m.settings);

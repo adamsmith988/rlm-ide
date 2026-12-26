@@ -22,6 +22,14 @@ chmod +x RLM-IDE-0.2.0.AppImage && ./RLM-IDE-0.2.0.AppImage
 sudo apt install ./rlm-ide_0.2.0_amd64.deb
 ```
 
+The same package includes a headless CLI (`rlm` after the `.deb` install, or `AppImage --cli`). It is the IDE without a window: every desktop IPC channel is a command.
+
+```bash
+rlm ask --root ./my-project "summarise this repo"
+rlm call git:status
+rlm help
+```
+
 ## Screenshots
 
 | Section | Dark | Light |
@@ -102,6 +110,7 @@ paste the key, press Detect, and set the model as the Agent role.
 pnpm typecheck
 pnpm test          # unit + integration (scripted model, real kernel and tools)
 pnpm test:py       # kernel tests
+pnpm build && node evals/cli-check.mjs
 pnpm build && pnpm eval -- --scenarios quotes-app,fix-bugs
 ```
 

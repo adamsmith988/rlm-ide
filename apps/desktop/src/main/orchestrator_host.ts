@@ -2,6 +2,7 @@ import { utilityProcess, type MessagePortMain, type UtilityProcess } from "elect
 import path from "node:path";
 
 export type OrchestratorEvent =
+  | { kind: "ready" }
   | { kind: "turn-event"; ev: unknown }
   | { kind: "task-board"; board: unknown }
   | { kind: "status"; status: Record<string, unknown> }
@@ -17,14 +18,32 @@ export class OrchestratorHost {
   private readonly pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
   private init: Record<string, unknown> | null = null;
   private restarts = 0;
+  private readyWait: { resolve: () => void; promise: Promise<void> };
 
-  constructor(private readonly onEvent: (e: OrchestratorEvent) => void) {}
+  constructor(private readonly onEvent: (e: OrchestratorEvent) => void) {
+    this.readyWait = this.newReadyWait();
+  }
+
+  private newReadyWait(): { resolve: () => void; promise: Promise<void> } {
+    let resolve: () => void = () => undefined;
+    const promise = new Promise<void>((r) => {
+      resolve = () => {
+        r();
+      };
+    });
+    return { resolve, promise };
+  }
+
+  waitReady(): Promise<void> {
+    return this.readyWait.promise;
+  }
 
   start(init: Record<string, unknown>): void {
     this.init = init;
+    this.readyWait = this.newReadyWait();
     const child = utilityProcess.fork(path.join(__dirname, "orchestrator.js"), [], { serviceName: "rlm-orchestrator", stdio: "pipe" });
     this.child = child;
-    child.stdout?.on("data", (d: Buffer) => process.stdout.write(`[orch] ${d}`));
+    child.stdout?.on("data", (d: Buffer) => process.stderr.write(`[orch] ${d}`));
     child.stderr?.on("data", (d: Buffer) => process.stderr.write(`[orch] ${d}`));
     child.on("message", (m: { kind: string; id?: number; ok?: boolean; value?: unknown; error?: string }) => {
       if (m.kind === "result" && m.id !== undefined) {
@@ -34,6 +53,7 @@ export class OrchestratorHost {
         if (m.ok) p.resolve(m.value);
         else p.reject(new Error(m.error ?? "orchestrator error"));
       } else {
+        if (m.kind === "ready") this.readyWait.resolve();
         this.onEvent(m as OrchestratorEvent);
       }
     });
