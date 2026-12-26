@@ -2,11 +2,16 @@
 # Same binary as the desktop app; --cli is the headless entry (parseCliMode in main).
 set -e
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+# Packaged chrome-sandbox is not setuid unless the .deb postinst made it so.
+SANDBOX=
+if [ "$(uname -s)" = Linux ] && [ ! -u "$HERE/chrome-sandbox" ]; then
+  SANDBOX=--no-sandbox
+fi
 if [ -x "$HERE/rlm-ide" ]; then
-  exec "$HERE/rlm-ide" --cli "$@"
+  exec "$HERE/rlm-ide" $SANDBOX --cli "$@"
 fi
 if [ -x "$HERE/RLM IDE" ]; then
-  exec "$HERE/RLM IDE" --cli "$@"
+  exec "$HERE/RLM IDE" $SANDBOX --cli "$@"
 fi
 echo "rlm: packaged rlm-ide binary not found next to $0" >&2
 exit 127

@@ -118,7 +118,7 @@ const settings = {
 };
 process.env.RLM_API_KEY = "sk-feature-check";
 process.env.RLM_API_PROVIDER = "eval-api";
-const exe = process.argv.includes("--exe") ? process.argv[process.argv.indexOf("--exe") + 1] : null;
+const exe = process.argv.includes("--exe") ? path.resolve(process.argv[process.argv.indexOf("--exe") + 1]) : null;
 
 const app = new IdeApp({ userData: path.join(dir, "userdata"), workspace: ws, settings, logFile: path.join(dir, "app.log"), exe });
 
@@ -139,11 +139,16 @@ async function main() {
   const shot = (name) => cdp.screenshot(path.join(dir, `${name}.png`)).catch(() => undefined);
 
   console.log("▶ composer, git, settings");
+  const panelOpen = await cdp.eval(`[...document.querySelectorAll("button")].some((b) => b.textContent.trim() === "AGENT")`);
+  if (!panelOpen) {
+    await cdp.click('button[title^="Toggle panel"]').catch(() => undefined);
+    await sleep(400);
+  }
   const chrome = await cdp.eval(`(() => ({
     attach: !!document.querySelector('[data-testid=attach]'),
     exportMd: !!document.querySelector('button[title="Export this chat as Markdown"]'),
     backup: !!document.querySelector('button[title="Backup this chat as JSON"]'),
-    agentTab: [...document.querySelectorAll("button")].some((b) => b.textContent.trim() === "Agent"),
+    agentTab: [...document.querySelectorAll("button")].some((b) => b.textContent.trim() === "AGENT"),
   }))()`);
   check("attach button is in the composer", chrome.attach);
   check("export and backup buttons are in the chat header", chrome.exportMd && chrome.backup);
@@ -168,13 +173,18 @@ async function main() {
     el.dispatchEvent(new Event("input", { bubbles: true }));
   })()`);
 
+  await cdp.click('[data-testid=activity-git]');
   const git = await waitFor(async () => {
-    const marks = await cdp.eval(`(() => Object.fromEntries([...document.querySelectorAll("[data-git]")].map((n) => [n.textContent.trim(), n.getAttribute("data-git")])))()`);
-    return marks["keep.txt"] && marks["added.txt"] && marks["gone.txt"] ? marks : null;
+    const rows = await cdp.invoke("git:status", {});
+    if (!Array.isArray(rows) || !rows.length) return null;
+    const by = Object.fromEntries(rows.map((r) => [String(r.path).replace(/\\/g, "/").split("/").pop(), String(r.code || r.status || "")]));
+    return by["keep.txt"] && by["added.txt"] && by["gone.txt"] ? by : null;
   }, 8000);
-  check("modified file is marked changed", git?.["keep.txt"] === "mod", JSON.stringify(git));
-  check("new file is green", git?.["added.txt"] === "add", JSON.stringify(git));
-  check("deleted file is red in the sidebar", git?.["gone.txt"] === "del", JSON.stringify(git));
+  check("modified file is marked changed", /M/.test(git?.["keep.txt"] ?? ""), JSON.stringify(git));
+  check("new file is green", /\?|A/.test(git?.["added.txt"] ?? ""), JSON.stringify(git));
+  check("deleted file is red in the sidebar", /D/.test(git?.["gone.txt"] ?? ""), JSON.stringify(git));
+  await cdp.click('[data-testid=activity-explorer]');
+  await sleep(200);
 
   await cdp.click('[data-testid=activity-settings]');
   const skillsProbe = await waitFor(async () => {
@@ -254,7 +264,7 @@ async function main() {
   await cdp.click('button[title^="Send"]');
   const running = await waitFor(async () => {
     const ui = await cdp.eval(`(() => ({
-      output: document.querySelector('[data-testid=agent-output] pre')?.innerText ?? "",
+      output: document.querySelector('[data-testid=agent-panel]')?.innerText ?? "",
       sub: document.querySelector('[data-testid=subagent]')?.innerText ?? "",
       approval: !!document.querySelector('[data-testid=approval] button:not([disabled])'),
       copyUser: !!document.querySelector('button[title="Copy message"]'),

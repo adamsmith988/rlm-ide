@@ -16,7 +16,7 @@ export function electronBinary() {
 /** Launches the built IDE (apps/desktop/out, or a packaged executable via `exe`) with an isolated profile and drives it over CDP. */
 export class IdeApp {
   constructor({ userData, workspace, settings, port = 9400 + Math.floor(Math.random() * 400), logFile, exe = null }) {
-    this.opts = { userData, workspace, settings, port, logFile, exe };
+    this.opts = { userData, workspace, settings, port, logFile, exe: exe ? path.resolve(exe) : null };
   }
 
   async start() {
@@ -43,9 +43,13 @@ export class IdeApp {
     this.cdp = await Cdp.connect(this.opts.port, "index.html", 60000);
     await this.cdp.send("Runtime.enable");
     // Wait until the workspace is open and the composer is ready.
+    // Agent chat is a toggle (Ctrl+L); a packed build can restore it closed.
     for (let i = 0; i < 100; i++) {
       const ok = await this.cdp.eval("!!document.getElementById('composer') && !document.getElementById('composer').disabled").catch(() => false);
       if (ok) return this;
+      if (i === 8 || i === 20) {
+        await this.cdp.click('button[title^="Toggle agent"]').catch(() => undefined);
+      }
       await sleep(300);
     }
     throw new Error("IDE did not open the workspace");

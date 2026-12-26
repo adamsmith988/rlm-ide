@@ -9,7 +9,7 @@ import path from "node:path";
 import { electronBinary, REPO, DESKTOP } from "./lib/app.mjs";
 
 const arg = (name, fallback) => (process.argv.includes(`--${name}`) ? process.argv[process.argv.indexOf(`--${name}`) + 1] : fallback);
-const exe = arg("exe", null);
+const exe = arg("exe", null) ? path.resolve(arg("exe", null)) : null;
 const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
 const dir = path.join(REPO, "evals/results", `cli-${stamp}`);
 const ws = path.join(dir, "ws");
