@@ -11,6 +11,7 @@
   "dependencies": {
     "@rlm/contracts": "workspace:*",
     "@rlm/core": "workspace:*",
-    "sqlite-vec": "0.1.9"
+    "sqlite-vec": "0.1.9",
+    "undici": "^8.14.1"
   }
 }
