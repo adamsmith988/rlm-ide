@@ -1,6 +1,7 @@
 import readline from "node:readline";
 import { IpcSchemas, TERMINAL_EVENT_TYPES, type IpcChannel, type TurnEvent } from "@rlm/contracts";
 import type { OrchestratorEvent } from "./orchestrator_host";
+import { cliActivity } from "./cli_activity";
 import { ipcChannelNames, isIpcChannel, parseCliFlags, payloadFromArgs } from "./cli_argv";
 
 export interface CliHost {
@@ -126,7 +127,6 @@ async function onEvent(host: CliHost, chatId: string, ev: TurnEvent, yes: boolea
     case "subagent_delta":
       if (process.stderr.isTTY) process.stderr.write(ev.text);
       return;
-    case "status":
     case "generation":
     case "cell_draft":
     case "model_switch":
@@ -134,11 +134,7 @@ async function onEvent(host: CliHost, chatId: string, ev: TurnEvent, yes: boolea
     case "memory_recalled":
     case "context_usage":
     case "turn_started":
-    case "code_cell":
     case "cell_output":
-    case "cell_done":
-    case "tool_call":
-    case "tool_result":
     case "approval_resolved":
     case "subagent_started":
     case "subagent_done":
@@ -152,6 +148,15 @@ async function onEvent(host: CliHost, chatId: string, ev: TurnEvent, yes: boolea
     case "turn_error":
     case "turn_cancelled":
       return;
+    case "status":
+    case "code_cell":
+    case "cell_done":
+    case "tool_call":
+    case "tool_result": {
+      const line = cliActivity(ev);
+      if (line) writeErr(line);
+      return;
+    }
     case "approval_request": {
       const approved = yes || (await confirm(`approve ${ev.call.toolId}? [y/N] `));
       await host.invoke("chat:approve", { approvalId: ev.approvalId, approved, remember: "once" });

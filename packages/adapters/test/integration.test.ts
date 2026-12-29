@@ -142,6 +142,22 @@ describe("RLM engine end to end (scripted model, real kernel + tools)", () => {
     expect(out2).toContain("BETA");
   });
 
+  it("executes XML action envelopes the same way as repl fences and does not leak them as prose", async () => {
+    const chat = await h.orch.createChat("xml");
+    h.agent.model = new ScriptedModel("agent", (_req, n) => {
+      if (n === 0)
+        return `Looking.\n<tool_call>\n<function=repl>\n<parameter=code>\nprint(fs.read_file(path="notes.txt").splitlines()[0])\n</parameter>\n</function>\n</tool_call>`;
+      return "First line is alpha.";
+    });
+    const ev = await h.run(chat.id, "first line of notes?");
+    const out = ev.filter((e) => e.type === "cell_output").map((e) => (e as { text: string }).text).join("");
+    expect(out).toContain("alpha");
+    const text = ev.filter((e) => e.type === "text_delta").map((e) => (e as { text: string }).text).join("");
+    expect(text).not.toContain("<tool_call>");
+    expect(text).not.toContain("<function=");
+    expect((ev.find((e) => e.type === "turn_done") as { finalText: string }).finalText).toBe("First line is alpha.");
+  });
+
   it("refuses tools outside tool_ids host-side and blocks path escapes", async () => {
     const chat = await h.orch.createChat("t2");
     h.agent.model = new ScriptedModel("agent", (_r, n) =>

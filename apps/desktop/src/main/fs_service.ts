@@ -14,6 +14,7 @@ export class FsService {
   open(root: string): void {
     this.root = path.resolve(root);
     this.watcher?.close();
+    this.watcher = null;
     try {
       this.watcher = watch(this.root, { recursive: true }, (_ev, file) => {
         if (!file) return;
@@ -25,6 +26,13 @@ export class FsService {
           dir,
           setTimeout(() => this.onChanged(rel), 150),
         );
+      });
+      // Linux recursive watches throw EACCES later (onchange) for dirs like /tmp/systemd-private-*.
+      // Without a listener that becomes an uncaught main-process exception.
+      this.watcher.on("error", (err: NodeJS.ErrnoException) => {
+        if (err.code === "EACCES" || err.code === "EPERM" || err.code === "ENOENT") return;
+        this.watcher?.close();
+        this.watcher = null;
       });
     } catch {
       this.watcher = null;
